@@ -1,0 +1,9 @@
+{
+  "name": "FitMe 아바타",
+  "short_name": "FitMe",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#111114",
+  "theme_color": "#111114",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}
