@@ -15,6 +15,8 @@ export type BodyView = 'front' | 'side';
 export interface Photos {
   face: Partial<Record<FaceView, string>>;
   body: Partial<Record<BodyView, string>>;
+  /** 정면 사진에서 추출한 얼굴 3D 랜드마크 [x,y,z]*478 (없으면 단순 구형 머리) */
+  frontLandmarks?: number[] | null;
 }
 
 export interface AvatarStyle {

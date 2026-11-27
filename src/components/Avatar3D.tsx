@@ -1,7 +1,8 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { buildAvatar, type AvatarParts } from '../avatar/buildAvatar';
+import { buildHead, type HeadResult } from '../avatar/buildHead';
 import { composeHeadTexture } from '../lib/image';
 import type { AvatarStyle, Photos, Profile } from '../lib/types';
 
@@ -10,17 +11,26 @@ interface Props {
   photos: Photos;
   style: AvatarStyle;
   autoRotate?: boolean;
+  /** 호출하면 카메라를 얼굴로 확대 */
+  onHeadFocus?: React.MutableRefObject<(() => void) | null>;
 }
 
 /** three.js 씬: 아바타를 마우스/터치로 돌려볼 수 있음 */
-export default function Avatar3D({ profile, photos, style, autoRotate }: Props) {
+function focusHead(ctx: { camera: THREE.PerspectiveCamera; controls: OrbitControls }, y: number) {
+  ctx.controls.target.set(0, y, 0);
+  ctx.camera.position.set(0.12, y + 0.02, 0.75);
+}
+
+export default function Avatar3D({ profile, photos, style, autoRotate, onHeadFocus }: Props) {
   const mountRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<{
     scene: THREE.Scene;
     camera: THREE.PerspectiveCamera;
     controls: OrbitControls;
     avatar?: AvatarParts;
+    realHead?: HeadResult;
   } | null>(null);
+  const [avatarVersion, setAvatarVersion] = useState(0);
 
   // 씬 초기화 (1회)
   useEffect(() => {
@@ -117,34 +127,65 @@ export default function Avatar3D({ profile, photos, style, autoRotate }: Props) 
     const H = profile.heightCm / 100;
     ctx.controls.target.set(0, H * 0.55, 0);
     ctx.camera.position.set(0, H * 0.62, H * 2.5);
+    setAvatarVersion((v) => v + 1);
   }, [profile.heightCm, profile.weightKg, profile.bodyType, profile.gender]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 색상 / 얼굴 텍스처 갱신
+  // 색상 / 얼굴 갱신
   useEffect(() => {
-    const a = sceneRef.current?.avatar;
-    if (!a) return;
+    const ctx = sceneRef.current;
+    const a = ctx?.avatar;
+    if (!ctx || !a) return;
     a.skinMaterial.color.set(style.skinTone);
     a.underwearMaterial.color.set(style.underwearColor);
     let cancelled = false;
+    const removeRealHead = () => {
+      if (ctx.realHead) {
+        a.group.remove(ctx.realHead.group);
+        ctx.realHead.dispose();
+        ctx.realHead = undefined;
+      }
+    };
     const hasFace = photos.face.front || photos.face.side || photos.face.back;
     if (!hasFace) {
+      removeRealHead();
+      a.head.visible = true;
       a.headMaterial.map = null;
       a.headMaterial.color.set(style.skinTone);
       a.headMaterial.needsUpdate = true;
       return;
     }
-    composeHeadTexture(photos.face, style.skinTone).then((canvas) => {
+    (async () => {
+      const lm = photos.frontLandmarks;
+      // 이마 꼭대기(10)에서 얼굴 길이의 20% 위 = 머리카락 위치
+      const hairPoint: [number, number] | undefined = lm
+        ? [lm[10 * 3], lm[10 * 3 + 1] - (lm[152 * 3 + 1] - lm[10 * 3 + 1]) * 0.2]
+        : undefined;
+      const base = await composeHeadTexture(photos.face, style.skinTone, hairPoint);
       if (cancelled) return;
-      const tex = new THREE.CanvasTexture(canvas);
+      if (lm && photos.face.front) {
+        // 실제 얼굴 형상 머리
+        const head = await buildHead({ landmarks: lm, frontPhoto: photos.face.front, baseTexture: base, headWidth: a.headAnchor.width });
+        if (cancelled) { head.dispose(); return; }
+        removeRealHead();
+        head.group.position.set(0, a.headAnchor.chinY, 0.004);
+        a.group.add(head.group);
+        ctx.realHead = head;
+        a.head.visible = false;
+        if (onHeadFocus) onHeadFocus.current = () => focusHead(ctx, a.headAnchor.chinY + head.height * 0.5);
+        return;
+      }
+      removeRealHead();
+      a.head.visible = true;
+      const tex = new THREE.CanvasTexture(base);
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.anisotropy = 4;
       a.headMaterial.map?.dispose();
       a.headMaterial.map = tex;
       a.headMaterial.color.set('#ffffff');
       a.headMaterial.needsUpdate = true;
-    });
+    })();
     return () => { cancelled = true; };
-  }, [photos.face, style.skinTone, style.underwearColor, profile.heightCm, profile.weightKg, profile.bodyType, profile.gender]);
+  }, [photos.face, photos.frontLandmarks, style.skinTone, style.underwearColor, avatarVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return <div ref={mountRef} className="avatar-canvas" />;
 }

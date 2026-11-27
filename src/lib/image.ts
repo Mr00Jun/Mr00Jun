@@ -82,7 +82,11 @@ function isSkin(r: number, g: number, b: number) {
  * 얼굴 정면 사진(크롭된 512x512)에서 양 볼 + 이마 영역을 샘플링해 피부톤 추출.
  * 조명 영향을 줄이기 위해 밝기 기준 중앙값을 사용.
  */
-export async function extractSkinTone(faceSrc: string, extra: string[] = []): Promise<string | null> {
+export async function extractSkinTone(
+  faceSrc: string,
+  extra: string[] = [],
+  landmarkPoints?: [number, number][], // 얼굴 랜드마크(볼/이마) 좌표가 있으면 그 주변만 정확히 샘플
+): Promise<string | null> {
   const samples: [number, number, number][] = [];
   const collect = async (src: string, regions: [number, number, number, number][]) => {
     const img = await loadImage(src);
@@ -99,8 +103,10 @@ export async function extractSkinTone(faceSrc: string, extra: string[] = []): Pr
       }
     }
   };
-  // 크롭된 얼굴 기준: 왼볼, 오른볼, 이마
-  await collect(faceSrc, [
+  // 랜드마크가 있으면 그 주변, 없으면 크롭된 얼굴 기준 고정 위치(왼볼, 오른볼, 이마)
+  if (landmarkPoints?.length) {
+    await collect(faceSrc, landmarkPoints.map(([x, y]) => [x - 0.035, y - 0.035, x + 0.035, y + 0.035]));
+  } else await collect(faceSrc, [
     [0.28, 0.52, 0.4, 0.66],
     [0.6, 0.52, 0.72, 0.66],
     [0.42, 0.28, 0.58, 0.36],
@@ -188,6 +194,7 @@ export async function removeBackground(src: string, tolerance = 40): Promise<str
 export async function composeHeadTexture(
   photos: { front?: string; side?: string; back?: string },
   skinTone: string,
+  hairPoint?: [number, number], // 정면 사진에서 머리카락이 있는 위치(이마 위)를 알면 지정
 ): Promise<HTMLCanvasElement> {
   const W = 1024, H = 512;
   const { c, ctx } = makeCanvas(W, H);
@@ -195,7 +202,7 @@ export async function composeHeadTexture(
   ctx.fillRect(0, 0, W, H);
 
   // 정면 사진 정수리 쪽에서 머리카락 색을 추정해 두피/뒷머리를 칠함 (뒷모습 사진이 없을 때 대머리 방지)
-  const hair = photos.front ? await sampleHairColor(photos.front) : null;
+  const hair = photos.front ? await sampleHairColor(photos.front, hairPoint) : null;
   if (hair) {
     ctx.save();
     ctx.filter = 'blur(18px)';
@@ -249,14 +256,15 @@ export async function composeHeadTexture(
 }
 
 /** 크롭된 얼굴 정면 사진의 이마 위(가이드 타원 상단 안쪽)에서 머리카락 색 추정 */
-async function sampleHairColor(faceSrc: string): Promise<string | null> {
+async function sampleHairColor(faceSrc: string, at?: [number, number]): Promise<string | null> {
   const img = await loadImage(faceSrc);
   const { c, ctx } = makeCanvas(128, 128);
   ctx.drawImage(img, 0, 0, 128, 128);
   const d = ctx.getImageData(0, 0, 128, 128).data;
   const px: [number, number, number][] = [];
-  for (let y = Math.round(128 * 0.15); y < 128 * 0.22; y++) {
-    for (let x = Math.round(128 * 0.4); x < 128 * 0.6; x++) {
+  const [hx, hy] = at ?? [0.5, 0.185];
+  for (let y = Math.max(0, Math.round(128 * (hy - 0.035))); y < Math.min(128, 128 * (hy + 0.035)); y++) {
+    for (let x = Math.max(0, Math.round(128 * (hx - 0.1))); x < Math.min(128, 128 * (hx + 0.1)); x++) {
       const i = (y * 128 + x) * 4;
       if (!isSkin(d[i], d[i + 1], d[i + 2])) px.push([d[i], d[i + 1], d[i + 2]]);
     }

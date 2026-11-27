@@ -26,6 +26,8 @@ const BODY_SHAPE: Record<BodyType, Shape> = {
 export interface AvatarParts {
   group: THREE.Group;
   head: THREE.Mesh;
+  /** 실사 얼굴 머리를 붙일 위치(턱 높이)와 머리 폭 */
+  headAnchor: { chinY: number; width: number };
   skinMaterial: THREE.MeshStandardMaterial;
   headMaterial: THREE.MeshStandardMaterial;
   underwearMaterial: THREE.MeshStandardMaterial;
@@ -182,5 +184,6 @@ export function buildAvatar(p: Profile, skin: string, underwear: string): Avatar
     add(lathe(bandProfile), underwearMaterial, [0, 0, 0], undefined, [1.12, 1, depth]);
   }
 
-  return { group, head, skinMaterial, headMaterial, underwearMaterial };
+  const headAnchor = { chinY: H * 0.872, width: H * (female ? 0.09 : 0.094) };
+  return { group, head, headAnchor, skinMaterial, headMaterial, underwearMaterial };
 }

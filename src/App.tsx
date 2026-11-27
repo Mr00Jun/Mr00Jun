@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Avatar3D from './components/Avatar3D';
 import Closet from './components/Closet';
 import PhotoSlots, { BODY_SLOTS, FACE_SLOTS } from './components/PhotoSlots';
 import ProfileForm from './components/ProfileForm';
 import { dbGet, dbSet } from './lib/db';
 import { extractSkinTone } from './lib/image';
+import { detectFaceLandmarks, LM } from './lib/faceMesh';
 import {
   DEFAULT_PROFILE, DEFAULT_STYLE,
   type AvatarStyle, type ClothItem, type Photos, type Profile,
@@ -23,6 +24,8 @@ export default function App() {
   const [photos, setPhotos] = useState<Photos>({ face: {}, body: {} });
   const [style, setStyle] = useState<AvatarStyle>(DEFAULT_STYLE);
   const [closet, setCloset] = useState<ClothItem[]>([]);
+  const [faceStatus, setFaceStatus] = useState<'idle' | 'analyzing' | 'ok' | 'fail' | 'error'>('idle');
+  const focusHeadRef = useRef<(() => void) | null>(null);
 
   // 불러오기
   useEffect(() => {
@@ -47,17 +50,52 @@ export default function App() {
   useEffect(() => { if (loaded) dbSet('closet', closet); }, [closet, loaded]);
   useEffect(() => { if (loaded) dbSet('onboarded', onboarded); }, [onboarded, loaded]);
 
+  // 정면 사진이 새로 들어오면 얼굴 3D 랜드마크 분석
+  useEffect(() => {
+    const front = photos.face.front;
+    if (!loaded) return;
+    if (!front) { setFaceStatus('idle'); return; }
+    if (photos.frontLandmarks !== undefined) { setFaceStatus(photos.frontLandmarks ? 'ok' : 'fail'); return; }
+    let cancelled = false;
+    setFaceStatus('analyzing');
+    detectFaceLandmarks(front)
+      .then((lm) => {
+        if (cancelled) return;
+        setPhotos((p) => (p.face.front === front ? { ...p, frontLandmarks: lm } : p));
+      })
+      .catch((e) => { console.error(e); if (!cancelled) setFaceStatus('error'); });
+    return () => { cancelled = true; };
+  }, [photos.face.front, photos.frontLandmarks, loaded]);
+
   // 사진이 바뀌면 피부톤 자동 추출 (사용자가 직접 고른 경우 제외)
   useEffect(() => {
     if (!loaded || !photos.face.front || !style.skinToneAuto) return;
+    if (photos.frontLandmarks === undefined) return; // 랜드마크 분석 후 정확한 위치에서 추출
     const extras = Object.values(photos.body).filter(Boolean) as string[];
-    extractSkinTone(photos.face.front, extras).then((tone) => {
+    const lm = photos.frontLandmarks;
+    const points = lm
+      ? [LM.rightCheek, LM.leftCheek, LM.forehead].map((i) => [lm[i * 3], lm[i * 3 + 1]] as [number, number])
+      : undefined;
+    extractSkinTone(photos.face.front, extras, points).then((tone) => {
       if (tone) setStyle((s) => (s.skinToneAuto ? { ...s, skinTone: tone } : s));
     });
   }, [photos, loaded, style.skinToneAuto]);
 
+  const faceStatusText = {
+    idle: null,
+    analyzing: '얼굴 형태 분석 중… (처음 한 번은 모델을 불러와서 몇 초 걸려요)',
+    ok: '얼굴 3D 형태 인식 완료',
+    fail: '얼굴을 찾지 못했어요. 밝은 곳에서 정면을 보고 다시 찍어 주세요.',
+    error: '얼굴 분석 모델을 불러오지 못했어요. 네트워크를 확인해 주세요.',
+  }[faceStatus];
+
   const setFace = (k: string, v?: string) => {
-    setPhotos((p) => ({ ...p, face: { ...p.face, [k]: v } }));
+    setPhotos((p) => ({
+      ...p,
+      face: { ...p.face, [k]: v },
+      // 정면 사진이 바뀌면 랜드마크 다시 분석
+      ...(k === 'front' ? { frontLandmarks: undefined } : {}),
+    }));
     if (k === 'front' && v) setStyle((s) => ({ ...s, skinToneAuto: true }));
   };
   const setBody = (k: string, v?: string) => setPhotos((p) => ({ ...p, body: { ...p.body, [k]: v } }));
@@ -76,8 +114,13 @@ export default function App() {
       {
         title: '얼굴 촬영',
         desc: '정면 · 옆 · 뒤 3장을 찍으면 3D 머리에 입혀지고, 피부톤도 자동으로 추출돼요.',
-        body: <PhotoSlots mode="face" slots={FACE_SLOTS} values={photos.face} onChange={setFace} />,
-        canNext: !!photos.face.front,
+        body: (
+          <>
+            <PhotoSlots mode="face" slots={FACE_SLOTS} values={photos.face} onChange={setFace} />
+            {faceStatusText && <p className={`status ${faceStatus}`}>{faceStatusText}</p>}
+          </>
+        ),
+        canNext: !!photos.face.front && faceStatus !== 'analyzing',
       },
       {
         title: '전신 촬영 (선택)',
@@ -122,8 +165,11 @@ export default function App() {
         {tab === 'avatar' && (
           <div className="avatar-page">
             <div className="stage">
-              <Avatar3D profile={profile} photos={photos} style={style} />
+              <Avatar3D profile={profile} photos={photos} style={style} onHeadFocus={focusHeadRef} />
               <div className="stage-hint">드래그해서 돌려보기 · 핀치로 확대</div>
+              {faceStatus === 'ok' && (
+                <button className="ghost small stage-btn" onClick={() => focusHeadRef.current?.()}>얼굴 확대</button>
+              )}
             </div>
             <section className="panel">
               <div className="field">
@@ -161,6 +207,7 @@ export default function App() {
             <ProfileForm value={profile} onChange={setProfile} />
             <h2>얼굴 사진</h2>
             <PhotoSlots mode="face" slots={FACE_SLOTS} values={photos.face} onChange={setFace} />
+            {faceStatusText && <p className={`status ${faceStatus}`}>{faceStatusText}</p>}
             <h2>전신 사진 <span className="muted small">선택</span></h2>
             <PhotoSlots mode="body" slots={BODY_SLOTS} values={photos.body} onChange={setBody} />
             <p className="muted small privacy">모든 사진과 정보는 이 기기 안에만 저장되고 서버로 전송되지 않아요.</p>
