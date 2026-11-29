@@ -26,6 +26,16 @@ npm run build    # dist/ 에 정적 파일 생성
 > 휴대폰 카메라는 **HTTPS** 에서만 켜집니다. 폰에서 테스트할 땐 배포(Vercel/Netlify 등)하거나
 > HTTPS 터널을 쓰세요. 카메라를 못 쓰면 자동으로 앨범 업로드로 대체됩니다.
 
+## 자동 배포 (GitHub Pages)
+`main` 브랜치에 올라오면 `.github/workflows/deploy.yml` 이 빌드해서
+**https://mr00jun.github.io/Mr00Jun/** 에 배포합니다. (HTTPS 라서 휴대폰 카메라도 바로 동작)
+
+처음 한 번만 설정:
+1. 저장소 **Settings → Pages → Build and deployment → Source** 를 **GitHub Actions** 로 선택
+2. **Settings → General → Default branch** 를 `main` 으로 변경 (선택)
+
+이후에는 `main` 에 합칠 때마다 자동 배포되고, **Actions** 탭에서 진행 상황을 볼 수 있습니다.
+
 ## 구조
 ```
 src/
