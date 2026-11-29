@@ -6,6 +6,7 @@ export interface Slot {
   key: string;
   label: string;
   hint: string;
+  required?: boolean;
 }
 
 interface Props {
@@ -13,14 +14,22 @@ interface Props {
   slots: Slot[];
   values: Record<string, string | undefined>;
   onChange: (key: string, value: string | undefined) => void;
+  /** 빈 칸이 있으면 크게 보여줄 시작 버튼 문구 */
+  cta?: string;
 }
 
 /** 정면/옆/뒤 같은 사진 슬롯 묶음 */
-export default function PhotoSlots({ mode, slots, values, onChange }: Props) {
+export default function PhotoSlots({ mode, slots, values, onChange, cta }: Props) {
   const [active, setActive] = useState<Slot | null>(null);
+  const firstEmpty = slots.find((x) => !values[x.key]);
 
   return (
     <>
+      {cta && firstEmpty && (
+        <button className="primary cta" onClick={() => setActive(firstEmpty)}>
+          📷 {firstEmpty === slots[0] ? cta : `${firstEmpty.label} 찍기`}
+        </button>
+      )}
       <div className="slots">
         {slots.map((s) => {
           const v = values[s.key];
@@ -29,11 +38,15 @@ export default function PhotoSlots({ mode, slots, values, onChange }: Props) {
               <button className={`slot-img ${mode}`} onClick={() => setActive(s)}>
                 {v ? <img src={v} alt={s.label} /> : <span className="plus">＋</span>}
               </button>
-              <div className="slot-label">{s.label}</div>
+              <div className="slot-label">
+                {v ? '✓ ' : ''}{s.label} {!v && <em className={s.required ? 'req' : 'opt'}>{s.required ? '필수' : '선택'}</em>}
+              </div>
               {v && (
                 <div className="slot-actions">
-                  <button className="ghost small" onClick={async () => onChange(s.key, await flipHorizontal(v))}>반전</button>
-                  <button className="ghost small" onClick={() => onChange(s.key, undefined)}>삭제</button>
+                  <button className="ghost small" onClick={() => setActive(s)}>다시 찍기</button>
+                  {mode === 'body' && (
+                    <button className="ghost small" onClick={async () => onChange(s.key, await flipHorizontal(v))}>반전</button>
+                  )}
                 </div>
               )}
             </div>
@@ -42,7 +55,9 @@ export default function PhotoSlots({ mode, slots, values, onChange }: Props) {
       </div>
       {active && (
         <CameraCapture
+          key={active.key}
           mode={mode}
+          pose={mode === 'face' ? (active.key as 'front' | 'side' | 'back') : undefined}
           title={active.label}
           hint={active.hint}
           onClose={() => setActive(null)}
@@ -60,9 +75,9 @@ export default function PhotoSlots({ mode, slots, values, onChange }: Props) {
 }
 
 export const FACE_SLOTS: Slot[] = [
-  { key: 'front', label: '정면', hint: '얼굴을 타원 안에 맞추고 정면을 봐 주세요. 밝은 곳에서 찍으면 피부톤이 정확해요.' },
-  { key: 'side', label: '옆모습', hint: '왼쪽 옆모습: 코가 화면 왼쪽을 향하도록 고개를 돌려 주세요. 반대면 촬영 후 "반전"을 누르세요.' },
-  { key: 'back', label: '뒷모습', hint: '뒷머리가 타원 안에 들어오게. 다른 사람이 찍어 주거나 타이머를 사용하세요.' },
+  { key: 'front', label: '정면', required: true, hint: '화면 안내를 따라 하면 자동으로 찍혀요.' },
+  { key: 'side', label: '옆모습', hint: '어느 쪽으로 돌려도 괜찮아요. 자세가 맞으면 자동으로 찍혀요.' },
+  { key: 'back', label: '뒷모습', hint: '셔터를 누르고 5초 안에 뒤돌아 주세요. 다른 사람이 찍어 줘도 좋아요.' },
 ];
 
 export const BODY_SLOTS: Slot[] = [

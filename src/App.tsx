@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import Avatar3D from './components/Avatar3D';
+import Avatar3D, { type AvatarView } from './components/Avatar3D';
 import Closet from './components/Closet';
 import PhotoSlots, { BODY_SLOTS, FACE_SLOTS } from './components/PhotoSlots';
 import ProfileForm from './components/ProfileForm';
@@ -25,7 +25,8 @@ export default function App() {
   const [style, setStyle] = useState<AvatarStyle>(DEFAULT_STYLE);
   const [closet, setCloset] = useState<ClothItem[]>([]);
   const [faceStatus, setFaceStatus] = useState<'idle' | 'analyzing' | 'ok' | 'fail' | 'error'>('idle');
-  const focusHeadRef = useRef<(() => void) | null>(null);
+  const viewRef = useRef<((v: AvatarView) => void) | null>(null);
+  const [view, setView] = useState<AvatarView>('front');
 
   // 불러오기
   useEffect(() => {
@@ -107,16 +108,16 @@ export default function App() {
     const steps = [
       {
         title: '기본 정보',
-        desc: '키·몸무게·체형으로 아바타의 몸을 만들어요.',
+        desc: '키와 몸무게, 비슷한 체형만 골라 주세요.',
         body: <ProfileForm value={profile} onChange={setProfile} />,
         canNext: true,
       },
       {
         title: '얼굴 촬영',
-        desc: '정면 · 옆 · 뒤 3장을 찍으면 3D 머리에 입혀지고, 피부톤도 자동으로 추출돼요.',
+        desc: '안내 문구만 따라 하면 자동으로 찍혀요. 정면 한 장만 있어도 3D 얼굴이 만들어져요.',
         body: (
           <>
-            <PhotoSlots mode="face" slots={FACE_SLOTS} values={photos.face} onChange={setFace} />
+            <PhotoSlots mode="face" slots={FACE_SLOTS} values={photos.face} onChange={setFace} cta="얼굴 찍기 시작" />
             {faceStatusText && <p className={`status ${faceStatus}`}>{faceStatusText}</p>}
           </>
         ),
@@ -165,11 +166,13 @@ export default function App() {
         {tab === 'avatar' && (
           <div className="avatar-page">
             <div className="stage">
-              <Avatar3D profile={profile} photos={photos} style={style} onHeadFocus={focusHeadRef} />
-              <div className="stage-hint">드래그해서 돌려보기 · 핀치로 확대</div>
-              {faceStatus === 'ok' && (
-                <button className="ghost small stage-btn" onClick={() => focusHeadRef.current?.()}>얼굴 확대</button>
-              )}
+              <Avatar3D profile={profile} photos={photos} style={style} viewRef={viewRef} />
+              <div className="view-btns">
+                {([['front', '정면'], ['side', '옆'], ['back', '뒤'], ['face', '얼굴']] as const).map(([k, l]) => (
+                  <button key={k} className={view === k ? 'on' : ''} onClick={() => { setView(k); viewRef.current?.(k); }}>{l}</button>
+                ))}
+              </div>
+              <div className="stage-hint">손가락으로 돌려보기 · 두 손가락으로 확대</div>
             </div>
             <section className="panel">
               <div className="field">

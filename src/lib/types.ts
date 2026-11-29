@@ -1,11 +1,22 @@
 export type Gender = 'female' | 'male';
 export type BodyType = 'slim' | 'normal' | 'athletic' | 'curvy' | 'chubby';
 
+export type MeasureKey = 'shoulder' | 'chest' | 'waist' | 'hip';
+
+export const MEASURES: Record<MeasureKey, { label: string; help: string }> = {
+  shoulder: { label: '어깨너비', help: '양쪽 어깨 끝 사이 직선 거리' },
+  chest: { label: '가슴둘레', help: '가슴의 가장 두꺼운 부분 둘레' },
+  waist: { label: '허리둘레', help: '배꼽 위 가장 잘록한 부분 둘레' },
+  hip: { label: '엉덩이둘레', help: '엉덩이의 가장 넓은 부분 둘레' },
+};
+
 export interface Profile {
   gender: Gender;
   heightCm: number;
   weightKg: number;
   bodyType: BodyType;
+  /** 직접 입력한 치수(cm). 비어 있으면 키/몸무게/체형으로 자동 추정 */
+  measure?: Partial<Record<MeasureKey, number>>;
 }
 
 export type FaceView = 'front' | 'side' | 'back';

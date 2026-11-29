@@ -11,25 +11,42 @@ interface Props {
   photos: Photos;
   style: AvatarStyle;
   autoRotate?: boolean;
-  /** 호출하면 카메라를 얼굴로 확대 */
-  onHeadFocus?: React.MutableRefObject<(() => void) | null>;
+  /** 부모가 viewRef.current('front' | 'side' | 'back' | 'face') 로 시점 전환 */
+  viewRef?: React.MutableRefObject<((v: AvatarView) => void) | null>;
+}
+
+export type AvatarView = 'front' | 'side' | 'back' | 'face';
+
+interface Ctx {
+  scene: THREE.Scene;
+  camera: THREE.PerspectiveCamera;
+  controls: OrbitControls;
+  avatar?: AvatarParts;
+  realHead?: HeadResult;
+  headY: number;
+  H: number;
+  placed?: boolean;
+  anim?: { p0: THREE.Vector3; p1: THREE.Vector3; t0: THREE.Vector3; t1: THREE.Vector3; start: number };
+}
+
+/** 카메라를 부드럽게 이동 */
+function flyTo(ctx: Ctx, view: AvatarView) {
+  const { H, headY } = ctx;
+  const d = H * 2.5;
+  const target = view === 'face' ? new THREE.Vector3(0, headY, 0) : new THREE.Vector3(0, H * 0.55, 0);
+  const pos = {
+    front: new THREE.Vector3(0, H * 0.62, d),
+    side: new THREE.Vector3(d, H * 0.62, 0.001),
+    back: new THREE.Vector3(0, H * 0.62, -d),
+    face: new THREE.Vector3(0.1, headY + 0.02, 0.7),
+  }[view];
+  ctx.anim = { p0: ctx.camera.position.clone(), p1: pos, t0: ctx.controls.target.clone(), t1: target, start: performance.now() };
 }
 
 /** three.js 씬: 아바타를 마우스/터치로 돌려볼 수 있음 */
-function focusHead(ctx: { camera: THREE.PerspectiveCamera; controls: OrbitControls }, y: number) {
-  ctx.controls.target.set(0, y, 0);
-  ctx.camera.position.set(0.12, y + 0.02, 0.75);
-}
-
-export default function Avatar3D({ profile, photos, style, autoRotate, onHeadFocus }: Props) {
+export default function Avatar3D({ profile, photos, style, autoRotate, viewRef }: Props) {
   const mountRef = useRef<HTMLDivElement>(null);
-  const sceneRef = useRef<{
-    scene: THREE.Scene;
-    camera: THREE.PerspectiveCamera;
-    controls: OrbitControls;
-    avatar?: AvatarParts;
-    realHead?: HeadResult;
-  } | null>(null);
+  const sceneRef = useRef<Ctx | null>(null);
   const [avatarVersion, setAvatarVersion] = useState(0);
 
   // 씬 초기화 (1회)
@@ -38,7 +55,7 @@ export default function Avatar3D({ profile, photos, style, autoRotate, onHeadFoc
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
@@ -74,7 +91,9 @@ export default function Avatar3D({ profile, photos, style, autoRotate, onHeadFoc
     controls.maxDistance = 7;
     controls.target.set(0, 0.9, 0);
 
-    sceneRef.current = { scene, camera, controls };
+    const ctx: Ctx = { scene, camera, controls, H: 1.65, headY: 1.55 };
+    sceneRef.current = ctx;
+    controls.addEventListener('start', () => { ctx.anim = undefined; }); // 손으로 돌리면 애니메이션 중단
 
     const resize = () => {
       const w = mount.clientWidth, h = mount.clientHeight;
@@ -88,6 +107,14 @@ export default function Avatar3D({ profile, photos, style, autoRotate, onHeadFoc
 
     let raf = 0;
     const loop = () => {
+      if (ctx.anim) {
+        const a = ctx.anim;
+        const t = Math.min(1, (performance.now() - a.start) / 650);
+        const e = 1 - Math.pow(1 - t, 3);
+        camera.position.lerpVectors(a.p0, a.p1, e);
+        controls.target.lerpVectors(a.t0, a.t1, e);
+        if (t >= 1) ctx.anim = undefined;
+      }
       controls.update();
       renderer.render(scene, camera);
       raf = requestAnimationFrame(loop);
@@ -125,10 +152,21 @@ export default function Avatar3D({ profile, photos, style, autoRotate, onHeadFoc
     ctx.scene.add(avatar.group);
     ctx.avatar = avatar;
     const H = profile.heightCm / 100;
-    ctx.controls.target.set(0, H * 0.55, 0);
-    ctx.camera.position.set(0, H * 0.62, H * 2.5);
+    if (Math.abs(ctx.H - H) > 0.001 || !ctx.placed) {
+      ctx.placed = true;
+      ctx.controls.target.set(0, H * 0.55, 0);
+      ctx.camera.position.set(0, H * 0.62, H * 2.5);
+    }
+    ctx.H = H;
+    ctx.headY = H * 0.93;
     setAvatarVersion((v) => v + 1);
-  }, [profile.heightCm, profile.weightKg, profile.bodyType, profile.gender]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [profile.heightCm, profile.weightKg, profile.bodyType, profile.gender, JSON.stringify(profile.measure ?? {})]);
+
+  useEffect(() => {
+    if (!viewRef) return;
+    viewRef.current = (v) => { if (sceneRef.current) flyTo(sceneRef.current, v); };
+    return () => { viewRef.current = null; };
+  }, [viewRef]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 색상 / 얼굴 갱신
   useEffect(() => {
@@ -171,7 +209,7 @@ export default function Avatar3D({ profile, photos, style, autoRotate, onHeadFoc
         a.group.add(head.group);
         ctx.realHead = head;
         a.head.visible = false;
-        if (onHeadFocus) onHeadFocus.current = () => focusHead(ctx, a.headAnchor.chinY + head.height * 0.5);
+        ctx.headY = a.headAnchor.chinY + head.height * 0.5;
         return;
       }
       removeRealHead();
