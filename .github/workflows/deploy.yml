@@ -1,9 +1,9 @@
-# main 브랜치에 올라오면 자동으로 빌드해서 GitHub Pages 에 배포
+# main(또는 현재 작업) 브랜치에 올라오면 자동으로 빌드해서 GitHub Pages 에 배포
 name: Deploy to GitHub Pages
 
 on:
   push:
-    branches: [main]
+    branches: [main, ccr-0e678ceb-o63yc8]
   workflow_dispatch:
 
 permissions:
