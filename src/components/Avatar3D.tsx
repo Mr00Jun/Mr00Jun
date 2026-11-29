@@ -202,7 +202,10 @@ export default function Avatar3D({ profile, photos, style, autoRotate, viewRef }
       if (cancelled) return;
       if (lm && photos.face.front) {
         // 실제 얼굴 형상 머리
-        const head = await buildHead({ landmarks: lm, frontPhoto: photos.face.front, baseTexture: base, headWidth: a.headAnchor.width });
+        const head = await buildHead({
+          landmarks: lm, frontPhoto: photos.face.front, baseTexture: base, headWidth: a.headAnchor.width,
+          scan: photos.scan, skinTone: style.skinTone,
+        });
         if (cancelled) { head.dispose(); return; }
         removeRealHead();
         head.group.position.set(0, a.headAnchor.chinY, 0.004);
@@ -223,7 +226,7 @@ export default function Avatar3D({ profile, photos, style, autoRotate, viewRef }
       a.headMaterial.needsUpdate = true;
     })();
     return () => { cancelled = true; };
-  }, [photos.face, photos.frontLandmarks, style.skinTone, style.underwearColor, avatarVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [photos.face, photos.frontLandmarks, photos.scan, style.skinTone, style.underwearColor, avatarVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return <div ref={mountRef} className="avatar-canvas" />;
 }

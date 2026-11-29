@@ -167,3 +167,19 @@ input[type='color'] { width: 34px; height: 34px; border: 0; padding: 0; backgrou
 .view-btns button { padding: 7px 12px; border-radius: 99px; background: #00000066; backdrop-filter: blur(8px); font-size: 13px; }
 .view-btns button.on { background: var(--accent); color: var(--accent-ink); font-weight: 700; }
 .cta { margin-bottom: 14px; font-size: 17px; padding: 16px; }
+
+/* video scan */
+.scan-intro { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; background: #000a; text-align: center; padding: 24px; line-height: 1.6; font-size: 16px; }
+.scan-intro .primary { width: auto; padding: 12px 40px; }
+.scan-bins { display: flex; align-items: center; justify-content: center; gap: 5px; padding: 14px 16px 0; }
+.scan-bins i { width: 18px; height: 10px; border-radius: 4px; background: var(--surface2); transition: background .2s; }
+.scan-bins i.extra { width: 12px; opacity: .7; }
+.scan-bins i.center { height: 14px; }
+.scan-bins i.on { background: #7ee2a0; }
+.scan-note { margin: -6px 0 12px; }
+details.alt { background: var(--surface); border-radius: var(--radius); padding: 12px 14px; margin-top: 6px; }
+details.alt summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+details.alt[open] summary { margin-bottom: 12px; }
+.processing { align-items: center; justify-content: center; gap: 8px; text-align: center; }
+.spinner { width: 44px; height: 44px; border-radius: 50%; border: 4px solid var(--surface2); border-top-color: var(--accent); animation: spin 1s linear infinite; margin-bottom: 8px; }
+@keyframes spin { to { transform: rotate(360deg); } }

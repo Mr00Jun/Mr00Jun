@@ -22,12 +22,32 @@ export interface Profile {
 export type FaceView = 'front' | 'side' | 'back';
 export type BodyView = 'front' | 'side';
 
+/** 영상 스캔의 한 프레임. A,t 는 '정면 크롭 좌표(x,y,z)' → 이 프레임 픽셀 좌표 투영 */
+export interface ScanFrame {
+  image: string; // JPEG dataURL
+  mask?: string; // 사람 영역(배경 제거) 마스크 PNG dataURL
+  w: number;
+  h: number;
+  A: number[]; // 2x3
+  t: number[]; // 2
+  yaw: number;
+}
+
+export interface FaceScan {
+  frames: ScanFrame[];
+  /** 프레임별 재투영 오차(얼굴 크기 대비 %) — 품질 확인용 */
+  quality: number;
+  createdAt: number;
+}
+
 /** dataURL 로 저장된 사진들 */
 export interface Photos {
   face: Partial<Record<FaceView, string>>;
   body: Partial<Record<BodyView, string>>;
   /** 정면 사진에서 추출한 얼굴 3D 랜드마크 [x,y,z]*478 (없으면 단순 구형 머리) */
   frontLandmarks?: number[] | null;
+  /** 영상 촬영 모드로 만든 다각도 스캔 (있으면 이걸로 얼굴을 만듦) */
+  scan?: FaceScan;
 }
 
 export interface AvatarStyle {
