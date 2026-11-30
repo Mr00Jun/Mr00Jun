@@ -1,13 +1,16 @@
 export type Gender = 'female' | 'male';
 export type BodyType = 'slim' | 'normal' | 'athletic' | 'curvy' | 'chubby';
 
-export type MeasureKey = 'shoulder' | 'chest' | 'waist' | 'hip';
+export type MeasureKey = 'head' | 'shoulder' | 'chest' | 'waist' | 'hip' | 'inseam' | 'arm';
 
 export const MEASURES: Record<MeasureKey, { label: string; help: string }> = {
+  head: { label: '머리둘레', help: '눈썹 위 ~ 뒤통수 가장 튀어나온 곳 둘레' },
   shoulder: { label: '어깨너비', help: '양쪽 어깨 끝 사이 직선 거리' },
   chest: { label: '가슴둘레', help: '가슴의 가장 두꺼운 부분 둘레' },
   waist: { label: '허리둘레', help: '배꼽 위 가장 잘록한 부분 둘레' },
   hip: { label: '엉덩이둘레', help: '엉덩이의 가장 넓은 부분 둘레' },
+  inseam: { label: '다리 안쪽 길이', help: '가랑이 ~ 바닥 (맨발)' },
+  arm: { label: '팔 길이', help: '어깨 끝 ~ 손목 (팔을 내린 상태)' },
 };
 
 export interface Profile {

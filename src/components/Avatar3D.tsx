@@ -5,6 +5,7 @@ import { buildAvatar, type AvatarParts } from '../avatar/buildAvatar';
 import { buildHead, type HeadResult } from '../avatar/buildHead';
 import { composeHeadTexture } from '../lib/image';
 import { SPLAT_ORIGIN } from '../lib/splatJob';
+import { computeFaceMetrics } from '../lib/faceMetrics';
 import type { AvatarStyle, Photos, Profile } from '../lib/types';
 
 interface Props {
@@ -221,17 +222,27 @@ export default function Avatar3D({ profile, photos, style, autoRotate, viewRef, 
           }
           if (cancelled) return;
         }
+        // 실측 크기: 홍채 기준 mm 스케일, 줄자로 잰 머리둘레가 있으면 그 값에 맞춤
+        const metrics = computeFaceMetrics(lm, profile.gender);
+        const headCm = profile.measure?.head;
         const head = await buildHead({
           landmarks: lm, frontPhoto: photos.face.front, baseTexture: base, headWidth: a.headAnchor.width,
+          metersPerUnit: metrics ? metrics.mmPerUnit / 1000 : undefined,
+          sizeScale: metrics && headCm ? (headCm * 10) / metrics.headCircEstMm : undefined,
           scan: photos.scan, skinTone: style.skinTone, splat, splatOrigin: SPLAT_ORIGIN,
         });
         if (cancelled) { head.dispose(); return; }
         removeRealHead();
-        head.group.position.set(0, a.headAnchor.chinY, 0.004);
+        // 정수리가 정확히 키 높이에 오도록 배치하고, 목 길이를 턱까지 맞춤
+        const chinY = Math.max(a.neckBaseY + 0.03, a.height - head.height);
+        head.group.position.set(0, chinY, 0.004);
+        const neckLen = chinY - a.neckBaseY + 0.02;
+        a.neck.scale.y = neckLen;
+        a.neck.position.y = a.neckBaseY + neckLen / 2;
         a.group.add(head.group);
         ctx.realHead = head;
         a.head.visible = false;
-        ctx.headY = a.headAnchor.chinY + head.height * 0.5;
+        ctx.headY = chinY + head.height * 0.5;
         return;
       }
       removeRealHead();
@@ -245,7 +256,7 @@ export default function Avatar3D({ profile, photos, style, autoRotate, viewRef, 
       a.headMaterial.needsUpdate = true;
     })();
     return () => { cancelled = true; };
-  }, [photos.face, photos.frontLandmarks, photos.scan, splatHead, style.skinTone, style.underwearColor, avatarVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [photos.face, photos.frontLandmarks, photos.scan, splatHead, profile.measure?.head, style.skinTone, style.underwearColor, avatarVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return <div ref={mountRef} className="avatar-canvas" />;
 }

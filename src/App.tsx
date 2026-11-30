@@ -12,6 +12,7 @@ import {
 import { dbGet, dbSet } from './lib/db';
 import { extractSkinTone } from './lib/image';
 import { detectFaceLandmarks, LM } from './lib/faceMesh';
+import { computeFaceMetrics } from './lib/faceMetrics';
 import {
   DEFAULT_PROFILE, DEFAULT_STYLE,
   type AvatarStyle, type ClothItem, type Photos, type Profile,
@@ -228,6 +229,30 @@ export default function App() {
 
   const setBody = (k: string, v?: string) => setPhotos((p) => ({ ...p, body: { ...p.body, [k]: v } }));
 
+  // 얼굴 실측 (홍채 기준)
+  const metrics = photos.frontLandmarks ? computeFaceMetrics(photos.frontLandmarks, profile.gender) : null;
+  const headCircCm = profile.measure?.head ?? (metrics ? metrics.headCircEstMm / 10 : undefined);
+  const scaleFix = metrics && profile.measure?.head ? (profile.measure.head * 10) / metrics.headCircEstMm : 1;
+  // 머리 높이(턱~정수리) ≈ 얼굴 길이(이마 위~턱) × 1.36
+  const headHeightCm = metrics ? (metrics.faceLengthMm * 1.36 * scaleFix) / 10 : undefined;
+  const metricsCard = metrics && (
+    <div className="metrics">
+      <div className="metrics-head">
+        <b>얼굴 실측</b>
+        <span className="muted small">눈동자 크기를 자로 써서 계산 · 신뢰도 {Math.round(metrics.confidence * 100)}%</span>
+      </div>
+      <div className="metrics-grid">
+        <div><span>얼굴 폭</span><b>{((metrics.faceWidthMm * scaleFix) / 10).toFixed(1)}cm</b></div>
+        <div><span>얼굴 길이</span><b>{((metrics.faceLengthMm * scaleFix) / 10).toFixed(1)}cm</b></div>
+        <div><span>머리둘레</span><b>{headCircCm?.toFixed(1)}cm</b>{!profile.measure?.head && <em>추정</em>}</div>
+        <div><span>머리 높이</span><b>{headHeightCm?.toFixed(1)}cm</b></div>
+        <div><span>동공 간 거리</span><b>{((metrics.ipdMm * scaleFix)).toFixed(0)}mm</b></div>
+        <div><span>등신</span><b>{headHeightCm ? (profile.heightCm / headHeightCm).toFixed(1) : '-'}</b></div>
+      </div>
+      <p className="muted small">줄자로 잰 머리둘레를 '더 정확하게 만들기'에 넣으면 그 값에 맞춰 크기를 보정해요.</p>
+    </div>
+  );
+
   if (!loaded) return <div className="splash">FitMe</div>;
 
   // ---------- 온보딩 ----------
@@ -345,14 +370,17 @@ export default function App() {
           </div>
         )}
 
+        {tab === 'avatar' && metricsCard && <div className="avatar-metrics">{metricsCard}</div>}
+
         {tab === 'closet' && <Closet items={closet} onChange={setCloset} />}
 
         {tab === 'me' && (
           <div className="me-page">
             <h2>신체 정보</h2>
-            <ProfileForm value={profile} onChange={setProfile} />
+            <ProfileForm value={profile} onChange={setProfile} headEstimateCm={metrics ? metrics.headCircEstMm / 10 : undefined} />
             <h2>얼굴</h2>
             {faceSection}
+            {metricsCard}
             <h2>전신 사진 <span className="muted small">선택</span></h2>
             <PhotoSlots mode="body" slots={BODY_SLOTS} values={photos.body} onChange={setBody} />
             <h2>실사 머리 <span className="muted small">내 GPU 서버</span></h2>

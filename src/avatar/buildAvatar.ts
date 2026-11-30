@@ -27,6 +27,10 @@ const BODY_SHAPE: Record<BodyType, Shape> = {
 export interface AvatarParts {
   group: THREE.Group;
   head: THREE.Mesh;
+  /** 목: 실제 머리 크기에 맞춰 길이를 조절 (어깨 위 ~ 턱 아래) */
+  neck: THREE.Mesh;
+  neckBaseY: number;
+  height: number; // 키 (미터)
   /** 실사 얼굴 머리를 붙일 위치(턱 높이)와 머리 폭 */
   headAnchor: { chinY: number; width: number };
   skinMaterial: THREE.MeshStandardMaterial;
@@ -38,6 +42,11 @@ export function bmiOf(p: Profile) {
   const m = p.heightCm / 100;
   return p.weightKg / (m * m);
 }
+
+// 기본 비율 (키 대비)
+const CROTCH = 0.47; // 가랑이 높이 ≈ 다리 안쪽 길이
+const ARM = 0.332; // 어깨 끝 ~ 손목
+const SHOULDER_Y = 0.835; // 몸통 위 끝 (목 시작)
 
 // 몸통 단면 = 타원 (좌우 X_SCALE·r, 앞뒤 depth·r)
 const X_SCALE = 1.12;
@@ -58,6 +67,8 @@ interface Dims {
   bellyR: number;
   hipR: number;
   neckR: number;
+  legScale: number; // 다리 길이 배율 (다리 안쪽 길이 입력 시)
+  armScale: number; // 팔 길이 배율
 }
 
 /** 키/몸무게/체형 → 기본 치수. 사용자가 입력한 치수가 있으면 그 값으로 덮어씀 */
@@ -77,6 +88,8 @@ function bodyDims(p: Profile, useMeasure = true): Dims {
     bellyR: H * (female ? 0.078 : 0.086) * s.waist * fat * (1 + s.belly * 2),
     hipR: H * (female ? 0.1 : 0.092) * s.hip * fat,
     neckR: H * 0.031 * Math.sqrt(fat),
+    legScale: 1,
+    armScale: 1,
   };
   const m = useMeasure ? p.measure : undefined;
   if (m) {
@@ -90,6 +103,8 @@ function bodyDims(p: Profile, useMeasure = true): Dims {
       d.waistR = r;
     }
     if (m.hip) d.hipR = m.hip / 100 / per;
+    if (m.inseam) d.legScale = THREE.MathUtils.clamp(m.inseam / 100 / (H * CROTCH), 0.75, 1.3);
+    if (m.arm) d.armScale = THREE.MathUtils.clamp(m.arm / 100 / (H * ARM), 0.75, 1.3);
   }
   return d;
 }
@@ -103,6 +118,9 @@ export function estimateMeasurements(p: Profile): Record<MeasureKey, number> {
     chest: Math.round(d.chestR * per * (d.female ? 1.06 : 1) * 100),
     waist: Math.round(d.waistR * per * 100),
     hip: Math.round(d.hipR * per * 100),
+    inseam: Math.round(d.H * CROTCH * 100),
+    arm: Math.round(d.H * ARM * 100),
+    head: d.female ? 55 : 57, // 성인 평균 (얼굴 실측이 있으면 화면에서 실측 추정값으로 대체)
   };
 }
 
@@ -111,7 +129,10 @@ const lathe = (profile: [number, number][], seg = 40) =>
 
 export function buildAvatar(p: Profile, skin: string, underwear: string): AvatarParts {
   const d = bodyDims(p);
-  const { H, fat, depth, s, female, shoulderW, chestR, waistR, bellyR, hipR, neckR } = d;
+  const { H, fat, depth, s, female, shoulderW, chestR, waistR, bellyR, hipR, neckR, legScale, armScale } = d;
+  // 다리 길이가 바뀌면 가랑이 위치가 바뀌고, 몸통은 그 사이를 채우도록 세로로 재배치 (전체 키는 유지)
+  const crotch0 = H * CROTCH, crotch1 = crotch0 * legScale, top = H * SHOULDER_Y;
+  const ty = (y: number) => (y >= top ? y : crotch1 + ((y - crotch0) * (top - crotch1)) / (top - crotch0));
 
   const skinMaterial = new THREE.MeshStandardMaterial({ color: skin, roughness: 0.62, metalness: 0 });
   const headMaterial = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.65 });
@@ -133,38 +154,40 @@ export function buildAvatar(p: Profile, skin: string, underwear: string): Avatar
   };
 
   // ---- 몸통 (Lathe: y, 반지름 프로파일) ----
-  const crotchY = H * 0.47;
+  const crotchY = crotch1;
   const torsoProfile: [number, number][] = [
     [crotchY - 0.005, 0.001],
     [crotchY, hipR * 0.55],
-    [H * 0.49, hipR * 0.92],
-    [H * 0.52, hipR],
-    [H * 0.555, bellyR],
-    [H * 0.6, waistR],
-    [H * 0.65, (waistR + chestR) / 2],
-    [H * 0.7, chestR],
-    [H * 0.75, chestR * 0.98],
-    [H * 0.79, shoulderW * 0.82],
-    [H * 0.815, shoulderW * 0.55],
-    [H * 0.83, neckR * 1.3],
-    [H * 0.835, neckR],
+    [ty(H * 0.49), hipR * 0.92],
+    [ty(H * 0.52), hipR],
+    [ty(H * 0.555), bellyR],
+    [ty(H * 0.6), waistR],
+    [ty(H * 0.65), (waistR + chestR) / 2],
+    [ty(H * 0.7), chestR],
+    [ty(H * 0.75), chestR * 0.98],
+    [ty(H * 0.79), shoulderW * 0.82],
+    [ty(H * 0.815), shoulderW * 0.55],
+    [ty(H * 0.83), neckR * 1.3],
+    [ty(H * 0.835), neckR],
   ];
   add(lathe(torsoProfile, 48), skinMaterial, [0, 0, 0], undefined, [X_SCALE, 1, depth]);
 
   // 엉덩이 볼륨 (뒤쪽)
   // 엉덩이: 옆으로는 골반 안쪽에 머물고 뒤로만 볼륨이 생기도록 납작한 타원체 (속옷이 전체를 덮음)
   const gluteR = hipR * 0.46;
-  const glutePos = (side: number): THREE.Vector3Tuple => [side * hipR * 0.38, H * 0.505, -hipR * depth * (0.38 + 0.08 * s.glute)];
+  const glutePos = (side: number): THREE.Vector3Tuple => [side * hipR * 0.38, ty(H * 0.505), -hipR * depth * (0.38 + 0.08 * s.glute)];
   const gluteScale: THREE.Vector3Tuple = [0.95, 1.05, 0.7 * s.glute];
   // ---- 목 / 머리 ----
-  add(new THREE.CylinderGeometry(neckR, neckR * 1.12, H * 0.065, 28), skinMaterial, [0, H * 0.858, 0]);
+  // 목: 높이 1짜리 원기둥을 위치/스케일로 길이 조절
+  const neckBaseY = H * 0.826;
+  const neck = add(new THREE.CylinderGeometry(neckR, neckR * 1.12, 1, 28), skinMaterial, [0, neckBaseY + H * 0.0325, 0], undefined, [1, H * 0.065, 1]);
   const headR = H * 0.066;
   const head = add(new THREE.SphereGeometry(headR, 64, 48), headMaterial, [0, H * 0.93, 0], [0, 0, 0], [0.86, 1.12, 0.98]);
 
   // ---- 팔 (한 덩어리 Lathe 로 어깨~손목 근육선) ----
   const limb = s.limb * Math.sqrt(fat);
-  const L1 = H * 0.186, L2 = H * 0.146;
-  const armTop = H * 0.79;
+  const L1 = H * 0.186 * armScale, L2 = H * 0.146 * armScale;
+  const armTop = ty(H * 0.79);
   const armAngle = THREE.MathUtils.degToRad(11); // 살짝 벌린 A포즈
   const ua = H * 0.03 * limb, el = H * 0.022 * limb, wr = H * 0.0165 * Math.sqrt(limb);
   const armProfile: [number, number][] = [
@@ -204,9 +227,9 @@ export function buildAvatar(p: Profile, skin: string, underwear: string): Avatar
   }
 
   // ---- 다리 (허벅지~발목 Lathe) ----
-  const T = H * 0.245, S = H * 0.235;
+  const T = H * 0.245 * legScale, S = H * 0.235 * legScale;
   const hipX = hipR * 0.52;
-  const legTop = H * 0.5;
+  const legTop = H * 0.5 + (crotch1 - crotch0);
   const th = hipR * 0.56 * Math.sqrt(s.limb), kn = H * 0.033 * limb, an = H * 0.019 * Math.sqrt(limb);
   const legProfile: [number, number][] = [
     [-(T + S), an],
@@ -242,7 +265,7 @@ export function buildAvatar(p: Profile, skin: string, underwear: string): Avatar
   }
 
   // ---- 속옷 ----
-  const briefTop = female ? H * 0.525 : H * 0.535;
+  const briefTop = ty(female ? H * 0.525 : H * 0.535);
   const briefs: [number, number][] = torsoProfile
     .filter(([y]) => y <= briefTop + 0.0001)
     .map(([y, r]) => [y, r * 1.025 + 0.0015]);
@@ -269,15 +292,15 @@ export function buildAvatar(p: Profile, skin: string, underwear: string): Avatar
     // 브라: 가슴 + 컵 + 밴드
     const cupR = chestR * 0.42 * Math.sqrt(s.chest);
     for (const side of [-1, 1]) {
-      const pos: THREE.Vector3Tuple = [side * chestR * 0.42, H * 0.715, chestR * depth * 0.62];
+      const pos: THREE.Vector3Tuple = [side * chestR * 0.42, ty(H * 0.715), chestR * depth * 0.62];
       add(new THREE.SphereGeometry(cupR, 28, 20), skinMaterial, pos, undefined, [1, 0.9, 0.75]);
       add(new THREE.SphereGeometry(cupR * 1.06, 28, 20, 0, Math.PI * 2, 0, Math.PI * 0.62), underwearMaterial,
         pos, [Math.PI / 2 - 0.25, 0, 0], [1, 0.75, 0.9]);
     }
-    const bandProfile: [number, number][] = [[H * 0.68, chestR * 1.02], [H * 0.7, chestR * 1.02 + 0.002], [H * 0.715, chestR * 1.01]];
+    const bandProfile: [number, number][] = [[ty(H * 0.68), chestR * 1.02], [ty(H * 0.7), chestR * 1.02 + 0.002], [ty(H * 0.715), chestR * 1.01]];
     add(lathe(bandProfile, 48), underwearMaterial, [0, 0, 0], undefined, [X_SCALE, 1, depth]);
   }
 
   const headAnchor = { chinY: H * 0.872, width: H * (female ? 0.09 : 0.094) };
-  return { group, head, headAnchor, skinMaterial, headMaterial, underwearMaterial };
+  return { group, head, neck, neckBaseY, height: H, headAnchor, skinMaterial, headMaterial, underwearMaterial };
 }

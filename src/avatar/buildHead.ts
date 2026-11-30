@@ -3,6 +3,7 @@ import { FACE_TRIANGLES, FACE_UV } from './faceTopology';
 import { LM } from '../lib/faceMesh';
 import { loadImage } from '../lib/image';
 import type { FaceScan } from '../lib/types';
+import { HEAD_TO_FACE } from '../lib/faceMetrics';
 
 /**
  * 정면 사진의 MediaPipe 랜드마크로 실제 얼굴 형상 메시를 만들고,
@@ -15,7 +16,8 @@ import type { FaceScan } from '../lib/types';
 
 export interface HeadResult {
   group: THREE.Group; // 원점 = 목 위쪽(턱 높이), +z 가 얼굴 방향
-  height: number; // 턱 ~ 정수리
+  height: number; // 턱 ~ 정수리 (미터)
+  width: number; // 머리 폭 (미터)
   dispose: () => void;
 }
 
@@ -192,14 +194,19 @@ export async function buildHead(opts: {
   landmarks: number[];
   frontPhoto: string;
   baseTexture: HTMLCanvasElement; // composeHeadTexture 결과 (피부/머리카락/옆/뒤)
-  headWidth: number; // 미터
+  headWidth: number; // 미터 (실측값이 없을 때의 기본 머리 폭)
+  /** 실측: 크롭 좌표 1단위 = 몇 미터 (홍채 기준). 있으면 얼굴/머리를 실제 크기로 */
+  metersPerUnit?: number;
+  /** 추가 크기 보정 배율 (줄자로 잰 머리둘레 ÷ 추정 머리둘레) */
+  sizeScale?: number;
   scan?: FaceScan; // 영상 스캔: 있으면 얼굴/머리 텍스처를 여러 각도에서 합성
   skinTone?: string;
   /** 실사 머리(3D 가우시안). 좌표 = 정면 크롭 좌표 - splatOrigin. 있으면 메시 머리 대신 표시 */
   splat?: THREE.Object3D;
   splatOrigin?: [number, number, number];
 }): Promise<HeadResult> {
-  const { landmarks, frontPhoto, baseTexture, headWidth, scan } = opts;
+  const { landmarks, frontPhoto, baseTexture, scan } = opts;
+  let headWidth = opts.headWidth;
   const views = scan?.frames.length ? await loadViews(scan, landmarks) : null;
   const N = 468;
   const P = (i: number) => new THREE.Vector3(landmarks[i * 3] - 0.5, 0.5 - landmarks[i * 3 + 1], -landmarks[i * 3 + 2]);
@@ -213,7 +220,16 @@ export async function buildHead(opts: {
   const dEdge = edgeL.clone().sub(edgeR).applyMatrix4(rollM);
   const yaw = Math.atan2(dEdge.z, dEdge.x);
   const faceW = Math.hypot(dEdge.x, dEdge.z);
-  const k = (headWidth * 0.93) / faceW;
+  let k = (headWidth * HEAD_TO_FACE) / faceW;
+  if (opts.metersPerUnit) {
+    // 실측 크기: 얼굴 폭이 실제 mm 가 되도록 하고, 머리 폭은 얼굴 폭에서 계산
+    k = opts.metersPerUnit;
+    headWidth = (faceW * k) / HEAD_TO_FACE;
+  }
+  if (opts.sizeScale) {
+    k *= opts.sizeScale;
+    headWidth *= opts.sizeScale;
+  }
 
   const M = new THREE.Matrix4()
     .makeScale(k, k, k)
@@ -453,6 +469,7 @@ export async function buildHead(opts: {
   return {
     group,
     height: crownY - chinY,
+    width: headWidth,
     dispose: () => {
       faceGeo.dispose(); faceTex.dispose(); faceMat.dispose();
       skull.geometry.dispose(); skullTex.dispose(); skullMat.dispose();

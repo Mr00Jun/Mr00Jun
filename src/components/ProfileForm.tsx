@@ -5,7 +5,13 @@ import { BODY_TYPES, MEASURES, type BodyType, type MeasureKey, type Profile } fr
 interface Props {
   value: Profile;
   onChange: (p: Profile) => void;
+  /** 얼굴 실측으로 추정한 머리둘레(cm) — 있으면 자동 추정값으로 표시 */
+  headEstimateCm?: number;
 }
+
+const RANGE: Record<MeasureKey, [number, number]> = {
+  head: [45, 70], shoulder: [25, 65], chest: [50, 160], waist: [40, 160], hip: [50, 160], inseam: [50, 105], arm: [40, 90],
+};
 
 function bmiLabel(b: number) {
   if (b < 18.5) return '저체중';
@@ -74,10 +80,11 @@ function BodyIcon({ type }: { type: BodyType }) {
   );
 }
 
-export default function ProfileForm({ value, onChange }: Props) {
+export default function ProfileForm({ value, onChange, headEstimateCm }: Props) {
   const set = <K extends keyof Profile>(k: K, v: Profile[K]) => onChange({ ...value, [k]: v });
   const bmi = bmiOf(value);
   const est = estimateMeasurements(value);
+  if (headEstimateCm) est.head = Math.round(headEstimateCm * 10) / 10;
   const measured = Object.values(value.measure ?? {}).filter(Boolean).length;
   const [open, setOpen] = useState(measured > 0);
 
@@ -132,7 +139,7 @@ export default function ProfileForm({ value, onChange }: Props) {
               <div key={k} className="measure-row">
                 <Stepper
                   label={MEASURES[k].label} unit="cm" value={value.measure?.[k]}
-                  min={k === 'shoulder' ? 25 : 40} max={k === 'shoulder' ? 65 : 160}
+                  min={RANGE[k][0]} max={RANGE[k][1]}
                   placeholder={est[k]}
                   onChange={(v) => setMeasure(k, v)}
                 />
@@ -140,7 +147,7 @@ export default function ProfileForm({ value, onChange }: Props) {
                   <span className="muted small">{MEASURES[k].help}</span>
                   {value.measure?.[k] !== undefined
                     ? <button className="link small" onClick={() => setMeasure(k, undefined)}>자동으로</button>
-                    : <span className="muted small">자동 추정 {est[k]}cm</span>}
+                    : <span className="muted small">{k === 'head' && headEstimateCm ? '얼굴 실측 추정' : '자동 추정'} {est[k]}cm</span>}
                 </div>
               </div>
             ))}
