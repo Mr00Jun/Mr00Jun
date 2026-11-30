@@ -23,11 +23,12 @@ import time
 import traceback
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
 import pipeline
+import tryon
 
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
 JOBS = DATA_DIR / "jobs"
@@ -128,3 +129,65 @@ def delete_job(job_id: str):
     import shutil
     shutil.rmtree(job_dir(job_id), ignore_errors=True)
     return {"deleted": True}
+
+
+# ---------------- 실사 가상 피팅 ----------------
+TRYON = DATA_DIR / "tryon"
+TRYON.mkdir(parents=True, exist_ok=True)
+tryon_q: "queue.Queue[str]" = queue.Queue()
+
+
+def tryon_worker():
+    while True:
+        tid = tryon_q.get()
+        d = TRYON / tid
+        try:
+            write_status(d, "running", 0.3, "입히는 중")
+            tryon.run_tryon(d / "person.jpg", d / "garment.jpg", (d / "category.txt").read_text(), d / "result.jpg")
+            write_status(d, "done", 1.0, "완료")
+        except Exception as e:  # noqa: BLE001
+            traceback.print_exc()
+            write_status(d, "error", 0.0, str(e)[:300])
+        finally:
+            # 개인정보: 원본 사진은 바로 삭제
+            for n in ("person.jpg", "garment.jpg"):
+                (d / n).unlink(missing_ok=True)
+            tryon_q.task_done()
+
+
+threading.Thread(target=tryon_worker, daemon=True).start()
+
+
+def tryon_dir(tid: str) -> Path:
+    if not tid.isalnum() or len(tid) > 64:
+        raise HTTPException(400, "잘못된 작업 ID")
+    d = TRYON / tid
+    if not d.exists():
+        raise HTTPException(404, "작업이 없어요")
+    return d
+
+
+@app.post("/tryon", dependencies=[Depends(check_key)])
+async def create_tryon(person: UploadFile = File(...), garment: UploadFile = File(...), category: str = Form("one-pieces")):
+    tid = secrets.token_hex(12)
+    d = TRYON / tid
+    d.mkdir(parents=True)
+    (d / "person.jpg").write_bytes(await person.read())
+    (d / "garment.jpg").write_bytes(await garment.read())
+    (d / "category.txt").write_text(category)
+    write_status(d, "queued", 0.0, f"대기 중 (앞에 {tryon_q.qsize()}개)")
+    tryon_q.put(tid)
+    return {"id": tid}
+
+
+@app.get("/tryon/{tid}", dependencies=[Depends(check_key)])
+def get_tryon(tid: str):
+    return json.loads((tryon_dir(tid) / "status.json").read_text())
+
+
+@app.get("/tryon/{tid}/result.jpg", dependencies=[Depends(check_key)])
+def get_tryon_result(tid: str):
+    p = tryon_dir(tid) / "result.jpg"
+    if not p.exists():
+        raise HTTPException(404, "아직 결과가 없어요")
+    return FileResponse(p, media_type="image/jpeg")

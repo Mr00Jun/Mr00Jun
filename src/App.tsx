@@ -10,6 +10,7 @@ import {
   datasetMeta, type ServerConfig, type SplatJobState,
 } from './lib/splatJob';
 import { cropBodyPly, cropSplatPly } from './lib/splatImport';
+import type { TryOnConfig } from './lib/tryon';
 import BodyScan, { type BodyFrame } from './components/BodyScan';
 import { bodyCropMeta, buildBodyDataset, processBodyScan, type BodyScanData } from './lib/bodyScan';
 
@@ -29,7 +30,7 @@ import { detectFaceLandmarks, LM } from './lib/faceMesh';
 import { computeFaceMetrics } from './lib/faceMetrics';
 import {
   DEFAULT_PROFILE, DEFAULT_STYLE,
-  type AvatarStyle, type ClothItem, type Photos, type Profile,
+  type AvatarStyle, type ClothItem, type Look, type Photos, type Profile,
 } from './lib/types';
 
 type Tab = 'avatar' | 'closet' | 'me';
@@ -56,6 +57,9 @@ export default function App() {
   const [bodyScan, setBodyScan] = useState<BodyScanData | null>(null);
   const [bodySplat, setBodySplat] = useState<ArrayBuffer | null>(null);
   const [bodyMsg, setBodyMsg] = useState<string | null>(null);
+  const [looks, setLooks] = useState<Look[]>([]);
+  const [myPhoto, setMyPhoto] = useState<string | null>(null);
+  const [tryCfg, setTryCfg] = useState<TryOnConfig>({ provider: 'fashn', fashnKey: '', serverUrl: '', serverKey: '' });
   const serverReady = !!(server.url && server.key && server.consent);
   const [processing, setProcessing] = useState<string | null>(null);
   const viewRef = useRef<((v: AvatarView) => void) | null>(null);
@@ -72,6 +76,10 @@ export default function App() {
       const [bs, bsp] = await Promise.all([dbGet<BodyScanData>('bodyScan'), dbGet<ArrayBuffer>('bodySplat')]);
       if (bs) setBodyScan(bs);
       if (bsp) setBodySplat(bsp);
+      const [lk, mp, tc] = await Promise.all([dbGet<Look[]>('looks'), dbGet<string>('myPhoto'), dbGet<TryOnConfig>('tryCfg')]);
+      if (lk) setLooks(lk);
+      if (mp) setMyPhoto(mp);
+      if (tc) setTryCfg(tc);
       if (sv) setServer(sv);
       if (jb) setJob(jb);
       if (sh) setSplatHead(sh);
@@ -95,6 +103,17 @@ export default function App() {
   useEffect(() => { if (loaded) dbSet('splatHead', splatHead); }, [splatHead, loaded]);
   useEffect(() => { if (loaded) dbSet('bodyScan', bodyScan); }, [bodyScan, loaded]);
   useEffect(() => { if (loaded) dbSet('bodySplat', bodySplat); }, [bodySplat, loaded]);
+  useEffect(() => { if (loaded) dbSet('looks', looks); }, [looks, loaded]);
+  useEffect(() => { if (loaded) dbSet('myPhoto', myPhoto); }, [myPhoto, loaded]);
+  useEffect(() => { if (loaded) dbSet('tryCfg', tryCfg); }, [tryCfg, loaded]);
+  // 내 전신 사진 기본값: 전신 스캔의 정면 프레임 → 전신 사진
+  const defaultMyPhoto = (() => {
+    if (bodyScan?.frames.length) {
+      const f = bodyScan.frames.reduce((b, x) => (Math.min(x.yaw, 360 - x.yaw) < Math.min(b.yaw, 360 - b.yaw) ? x : b));
+      return f.image;
+    }
+    return photos.body.front ?? null;
+  })();
 
   const onBodyScanDone = async (frames: BodyFrame[]) => {
     setBodyScanning(false);
@@ -412,7 +431,11 @@ export default function App() {
 
         {tab === 'avatar' && metricsCard && <div className="avatar-metrics">{metricsCard}</div>}
 
-        {tab === 'closet' && <Closet items={closet} onChange={setCloset} />}
+        {tab === 'closet' && (
+          <Closet items={closet} onChange={setCloset} looks={looks} onLooksChange={setLooks}
+            myPhoto={myPhoto ?? defaultMyPhoto} onMyPhoto={setMyPhoto} tryCfg={tryCfg}
+            onOpenSettings={() => { setTab('me'); setTimeout(() => document.getElementById('tryon-settings')?.scrollIntoView({ behavior: 'smooth' }), 100); }} />
+        )}
 
         {tab === 'me' && (
           <div className="me-page">
@@ -423,6 +446,37 @@ export default function App() {
             {metricsCard}
             <h2>전신 사진 <span className="muted small">선택</span></h2>
             <PhotoSlots mode="body" slots={BODY_SLOTS} values={photos.body} onChange={setBody} />
+            <h2 id="tryon-settings">실사 입어보기 <span className="muted small">내 사진에 옷 입히기</span></h2>
+            <div className="more more-body server-box">
+              <p className="muted small">
+                쇼핑몰 옷 사진을 내 전신 사진에 사진처럼 입혀요. 학습된 가상 피팅 AI(FASHN)를 사용해요.
+              </p>
+              <div className="seg">
+                <button className={tryCfg.provider === 'fashn' ? 'on' : ''} onClick={() => setTryCfg({ ...tryCfg, provider: 'fashn' })}>FASHN API</button>
+                <button className={tryCfg.provider === 'server' ? 'on' : ''} onClick={() => setTryCfg({ ...tryCfg, provider: 'server', serverUrl: tryCfg.serverUrl || server.url, serverKey: tryCfg.serverKey || server.key })}>내 GPU 서버</button>
+              </div>
+              {tryCfg.provider === 'fashn' ? (
+                <>
+                  <label className="field">
+                    <span>FASHN API 키</span>
+                    <input type="text" placeholder="fa-..." value={tryCfg.fashnKey} onChange={(e) => setTryCfg({ ...tryCfg, fashnKey: e.target.value.trim() })} />
+                  </label>
+                  <p className="muted small">
+                    fashn.ai 에서 가입 → API 키 발급 (사용량 과금). 키는 이 휴대폰에만 저장돼요.
+                    입어볼 때 내 사진과 옷 사진이 FASHN 으로 전송되고, 결과는 FASHN 서버에 남기지 않도록 요청해요.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <label className="field"><span>서버 주소</span>
+                    <input type="text" placeholder="https://..." value={tryCfg.serverUrl} onChange={(e) => setTryCfg({ ...tryCfg, serverUrl: e.target.value.trim() })} /></label>
+                  <label className="field"><span>접근 키</span>
+                    <input type="text" value={tryCfg.serverKey} onChange={(e) => setTryCfg({ ...tryCfg, serverKey: e.target.value.trim() })} /></label>
+                  <p className="muted small">server/ 폴더의 서버에 공개 모델 FASHN VTON v1.5 가 들어 있어요. 사진은 내 서버로만 가고 처리 후 바로 삭제돼요.</p>
+                </>
+              )}
+            </div>
+
             <h2>실사로 만들기 <span className="muted small">휴대폰만으로</span></h2>
             <div className="more more-body server-box guide-steps">
               <ol>

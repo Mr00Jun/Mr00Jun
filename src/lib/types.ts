@@ -76,7 +76,17 @@ export interface ClothItem {
   id: string;
   name: string;
   category: ClothCategory;
-  image: string; // 배경 제거된 PNG dataURL
+  image: string; // 배경 제거된 PNG dataURL (옷만)
+  createdAt: number;
+  /** 원본 쇼핑몰 사진 (실사 입어보기에 그대로 사용 — 모델 착용 사진이 결과가 가장 좋음) */
+  source?: string;
+}
+
+/** 실사 입어보기 결과 */
+export interface Look {
+  id: string;
+  image: string;
+  itemIds: string[];
   createdAt: number;
 }
 

@@ -219,3 +219,26 @@ code { background: var(--surface2); padding: 1px 5px; border-radius: 4px; font-s
 .body-ring .guide-msg { margin: 0; flex: 1; font-size: 14px; }
 .guide-steps ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; font-size: 14px; line-height: 1.5; }
 .guide-steps a { color: var(--accent); }
+
+/* closet: try-on */
+.me-card { display: flex; gap: 12px; align-items: center; background: var(--surface); border-radius: var(--radius); padding: 12px; margin-bottom: 12px; }
+.me-thumb { width: 64px; height: 86px; border-radius: 10px; background: var(--surface2); overflow: hidden; flex: none; display: grid; place-items: center; font-size: 24px; color: var(--muted); }
+.me-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.me-text { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.view-seg { margin-bottom: 10px; }
+.small-cta { margin: 0 10px 10px; width: calc(100% - 20px); padding: 9px; font-size: 14px; }
+.look-img { width: 100%; aspect-ratio: 3/4; object-fit: cover; display: block; }
+.fab-row { position: fixed; right: max(16px, calc(50% - 244px)); bottom: 84px; display: flex; gap: 8px; }
+.fab-row .fab { position: static; }
+.ghost-fab { background: var(--surface2) !important; color: var(--text) !important; padding: 14px 16px !important; }
+.source-thumb { max-height: 180px; object-fit: contain; border-radius: 12px; align-self: center; }
+.piece { display: flex; gap: 10px; background: var(--surface); border-radius: var(--radius); padding: 10px; }
+.piece.off { opacity: .45; }
+.piece-img { width: 110px; height: 140px; border-radius: 10px; display: grid; place-items: center; flex: none; overflow: hidden; }
+.piece-img img { max-width: 100%; max-height: 100%; }
+.piece-form { flex: 1; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.piece-form .chips .chip { padding: 5px 10px; font-size: 12px; }
+.fit-result { width: 100%; border-radius: var(--radius); }
+.fit-wait { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 60px 0; }
+.grid.mini { grid-template-columns: repeat(3, 1fr); }
+.mini-card { display: flex; flex-direction: column; gap: 4px; padding-bottom: 6px; color: var(--text); }
