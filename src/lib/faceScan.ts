@@ -90,7 +90,7 @@ function faceBox(lm: number[], w: number, h: number) {
   return { sx: cx - size / 2, sy: cy - size / 2, size };
 }
 
-export async function processScan(frames: CapturedFrame[], onProgress?: (msg: string) => void): Promise<ScanOutput> {
+export async function processScan(frames: CapturedFrame[], onProgress?: (msg: string) => void, maxWidth = 720): Promise<ScanOutput> {
   if (frames.length < 3) throw new Error('프레임이 부족해요');
   // 1) 정면 프레임 = |yaw| 최소
   const ref = frames.reduce((b, f, i) => (Math.abs(f.yaw) < Math.abs(frames[b].yaw) ? i : b), 0);
@@ -141,7 +141,7 @@ export async function processScan(frames: CapturedFrame[], onProgress?: (msg: st
   for (let k = 0; k < frames.length; k++) {
     onProgress?.(`사진 정리 중… (${k + 1}/${frames.length})`);
     const f = frames[k];
-    const small = downscaleCanvas(f.canvas, 720);
+    const small = downscaleCanvas(f.canvas, maxWidth);
     const wk = small.width;
     const a = rec.A[k], tk = rec.t[k];
     // X' = (Xc*size + [sx,sy,0]) / wF  →  pix = wk * (a X' + tk)

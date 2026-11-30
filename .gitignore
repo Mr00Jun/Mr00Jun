@@ -2,3 +2,4 @@ node_modules
 dist
 *.local
 public/mediapipe/wasm
+__pycache__/

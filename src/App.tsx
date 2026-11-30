@@ -5,6 +5,10 @@ import PhotoSlots, { BODY_SLOTS, FACE_SLOTS } from './components/PhotoSlots';
 import ProfileForm from './components/ProfileForm';
 import VideoScan from './components/VideoScan';
 import { processScan, type CapturedFrame } from './lib/faceScan';
+import {
+  buildDataset, checkServer, deleteJob, fetchHead, pollJob, submitJob,
+  type ServerConfig, type SplatJobState,
+} from './lib/splatJob';
 import { dbGet, dbSet } from './lib/db';
 import { extractSkinTone } from './lib/image';
 import { detectFaceLandmarks, LM } from './lib/faceMesh';
@@ -28,6 +32,12 @@ export default function App() {
   const [closet, setCloset] = useState<ClothItem[]>([]);
   const [faceStatus, setFaceStatus] = useState<'idle' | 'analyzing' | 'ok' | 'fail' | 'error'>('idle');
   const [scanning, setScanning] = useState(false);
+  const [server, setServer] = useState<ServerConfig>({ url: '', key: '', consent: false });
+  const [serverMsg, setServerMsg] = useState<string | null>(null);
+  const [job, setJob] = useState<SplatJobState | null>(null);
+  const [splatHead, setSplatHead] = useState<ArrayBuffer | null>(null);
+  const [showSplat, setShowSplat] = useState(true);
+  const serverReady = !!(server.url && server.key && server.consent);
   const [processing, setProcessing] = useState<string | null>(null);
   const viewRef = useRef<((v: AvatarView) => void) | null>(null);
   const [view, setView] = useState<AvatarView>('front');
@@ -35,10 +45,14 @@ export default function App() {
   // 불러오기
   useEffect(() => {
     (async () => {
-      const [p, ph, st, cl, ob] = await Promise.all([
+      const [p, ph, st, cl, ob, sv, jb, sh] = await Promise.all([
         dbGet<Profile>('profile'), dbGet<Photos>('photos'), dbGet<AvatarStyle>('style'),
         dbGet<ClothItem[]>('closet'), dbGet<boolean>('onboarded'),
+        dbGet<ServerConfig>('server'), dbGet<SplatJobState>('splatJob'), dbGet<ArrayBuffer>('splatHead'),
       ]);
+      if (sv) setServer(sv);
+      if (jb) setJob(jb);
+      if (sh) setSplatHead(sh);
       if (p) setProfile(p);
       if (ph) setPhotos(ph);
       if (st) setStyle(st);
@@ -54,6 +68,56 @@ export default function App() {
   useEffect(() => { if (loaded) dbSet('style', style); }, [style, loaded]);
   useEffect(() => { if (loaded) dbSet('closet', closet); }, [closet, loaded]);
   useEffect(() => { if (loaded) dbSet('onboarded', onboarded); }, [onboarded, loaded]);
+  useEffect(() => { if (loaded) dbSet('server', server); }, [server, loaded]);
+  useEffect(() => { if (loaded) dbSet('splatJob', job); }, [job, loaded]);
+  useEffect(() => { if (loaded) dbSet('splatHead', splatHead); }, [splatHead, loaded]);
+
+  // 실사 머리 작업 진행 확인 (앱을 껐다 켜도 이어서 확인)
+  useEffect(() => {
+    if (!loaded || !job || !serverReady || !['queued', 'running'].includes(job.status)) return;
+    let stop = false;
+    let busy = false;
+    const tick = async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const st = await pollJob(server, job.id);
+        if (stop) return;
+        if (st.status === 'done') {
+          stop = true; // 받는 동안 다른 확인 중단 (중복 다운로드 방지)
+          const bytes = await fetchHead(server, job.id);
+          setSplatHead(bytes);
+          setShowSplat(true);
+          setJob((j) => j && { ...j, status: 'done', progress: 1, message: '완료' });
+          deleteJob(server, job.id); // 서버에 남기지 않음
+        } else {
+          setJob((j) => j && { ...j, status: st.status as SplatJobState['status'], progress: st.progress, message: st.message });
+        }
+      } catch (e) {
+        if (!stop) setJob((j) => j && { ...j, message: `서버 확인 실패: ${(e as Error).message} (다시 시도 중)` });
+      } finally {
+        busy = false;
+      }
+    };
+    tick();
+    const id = setInterval(tick, 8000);
+    return () => { stop = true; clearInterval(id); };
+  }, [loaded, job?.id, job?.status, serverReady]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** 현재 스캔으로 실사 머리 만들기 요청 */
+  const startSplatJob = async (scanPhotos: Photos) => {
+    if (!serverReady || !scanPhotos.scan || !scanPhotos.frontLandmarks || !scanPhotos.face.front) return;
+    const scanAt = scanPhotos.scan.createdAt;
+    setJob({ id: '', scanCreatedAt: scanAt, status: 'uploading', progress: 0, message: '사진 정리 중' });
+    try {
+      const zip = await buildDataset(scanPhotos.scan, scanPhotos.frontLandmarks, scanPhotos.face.front);
+      setJob((j) => j && { ...j, message: `서버로 보내는 중 (${(zip.length / 1e6).toFixed(1)}MB)` });
+      const id = await submitJob(server, zip);
+      setJob({ id, scanCreatedAt: scanAt, status: 'queued', progress: 0, message: '대기 중' });
+    } catch (e) {
+      setJob({ id: '', scanCreatedAt: scanAt, status: 'error', progress: 0, message: (e as Error).message });
+    }
+  };
 
   // 정면 사진이 새로 들어오면 얼굴 3D 랜드마크 분석
   useEffect(() => {
@@ -107,15 +171,18 @@ export default function App() {
     setScanning(false);
     setProcessing('3D 얼굴 만드는 중…');
     try {
-      const r = await processScan(frames, (m) => setProcessing(m));
-      setPhotos((p) => ({
-        ...p,
+      const r = await processScan(frames, (m) => setProcessing(m), serverReady ? 1280 : 720);
+      const next: Photos = {
+        ...photos,
         // 옆/뒤는 다각도 데이터가 직접 채우므로, 스캔 프레임(약 30°)을 옆모습 사진으로 쓰지 않음
-        face: { ...p.face, front: r.front },
+        face: { ...photos.face, front: r.front },
         frontLandmarks: r.frontLandmarks,
         scan: r.scan,
-      }));
+      };
+      setPhotos(next);
       setStyle((s) => ({ ...s, skinToneAuto: true }));
+      setSplatHead(null); // 이전 실사 머리는 새 스캔과 위치가 맞지 않음
+      if (serverReady) startSplatJob(next);
     } catch (e) {
       console.error(e);
       alert('스캔 처리에 실패했어요. 밝은 곳에서 다시 시도해 주세요.');
@@ -135,6 +202,9 @@ export default function App() {
           ? `✓ ${photos.scan.frames.length}개 각도로 만든 3D 얼굴이에요`
           : '고개를 천천히 좌우로 돌리기만 하면 돼요. 여러 각도를 써서 실제 얼굴 모양을 측정해요.'}
       </p>
+      {serverReady && (
+        <p className="muted small scan-note">✨ 실사 머리 서버가 연결되어 있어요. 스캔하면 자동으로 실사 머리를 만들어요.</p>
+      )}
       <details className="alt">
         <summary>사진으로 찍기</summary>
         <PhotoSlots mode="face" slots={FACE_SLOTS} values={photos.face} onChange={setFace} />
@@ -145,7 +215,7 @@ export default function App() {
 
   const overlays = (
     <>
-      {scanning && <VideoScan onDone={onScanDone} onClose={() => setScanning(false)} />}
+      {scanning && <VideoScan dense={serverReady} onDone={onScanDone} onClose={() => setScanning(false)} />}
       {processing && (
         <div className="modal processing">
           <div className="spinner" />
@@ -219,14 +289,34 @@ export default function App() {
         {tab === 'avatar' && (
           <div className="avatar-page">
             <div className="stage">
-              <Avatar3D profile={profile} photos={photos} style={style} viewRef={viewRef} />
+              <Avatar3D profile={profile} photos={photos} style={style} viewRef={viewRef} splatHead={showSplat ? splatHead : null} />
               <div className="view-btns">
                 {([['front', '정면'], ['side', '옆'], ['back', '뒤'], ['face', '얼굴']] as const).map(([k, l]) => (
                   <button key={k} className={view === k ? 'on' : ''} onClick={() => { setView(k); viewRef.current?.(k); }}>{l}</button>
                 ))}
               </div>
               <div className="stage-hint">손가락으로 돌려보기 · 두 손가락으로 확대</div>
+              <div className="stage-top">
+                {job && job.status !== 'done' && (
+                  <span className={`chip-status ${job.status}`}>
+                    {job.status === 'error' ? '⚠︎ 실사 머리 실패' : `✨ 실사 머리 ${Math.round(job.progress * 100)}%`}
+                  </span>
+                )}
+                {splatHead && (
+                  <button className={`chip-status toggle ${showSplat ? 'on' : ''}`} onClick={() => setShowSplat(!showSplat)}>
+                    {showSplat ? '실사 ON' : '실사 OFF'}
+                  </button>
+                )}
+              </div>
             </div>
+            {job && job.status !== 'done' && (
+              <p className={`status ${job.status === 'error' ? 'error' : 'analyzing'}`}>
+                {job.status === 'error' ? `실사 머리를 만들지 못했어요: ${job.message}` : `실사 머리 만드는 중 · ${job.message} (보통 5~10분, 앱을 닫아도 돼요)`}
+                {job.status === 'error' && photos.scan && (
+                  <button className="link small" style={{ marginLeft: 8 }} onClick={() => startSplatJob(photos)}>다시 시도</button>
+                )}
+              </p>
+            )}
             <section className="panel">
               <div className="field">
                 <span>피부톤 {style.skinToneAuto && <em className="badge">사진에서 추출</em>}</span>
@@ -265,7 +355,41 @@ export default function App() {
             {faceSection}
             <h2>전신 사진 <span className="muted small">선택</span></h2>
             <PhotoSlots mode="body" slots={BODY_SLOTS} values={photos.body} onChange={setBody} />
-            <p className="muted small privacy">모든 사진과 정보는 이 기기 안에만 저장되고 서버로 전송되지 않아요.</p>
+            <h2>실사 머리 <span className="muted small">내 GPU 서버</span></h2>
+            <div className="more more-body server-box">
+              <p className="muted small">
+                서버를 연결하면 영상 스캔으로 사진처럼 실제와 똑같은 머리(3D 가우시안)를 만들어요.
+                서버 설치 방법은 저장소의 <code>server/README.md</code> 를 참고하세요.
+              </p>
+              <label className="field">
+                <span>서버 주소</span>
+                <input type="text" inputMode="url" placeholder="https://..." value={server.url}
+                  onChange={(e) => setServer({ ...server, url: e.target.value.trim() })} />
+              </label>
+              <label className="field">
+                <span>접근 키</span>
+                <input type="text" placeholder="서버의 ACCESS_KEY" value={server.key}
+                  onChange={(e) => setServer({ ...server, key: e.target.value.trim() })} />
+              </label>
+              <label className="field row consent">
+                <input type="checkbox" checked={server.consent} onChange={(e) => setServer({ ...server, consent: e.target.checked })} />
+                <span>스캔한 얼굴 사진을 위 서버로 보내는 데 동의해요. (학습이 끝나면 서버에서 사진은 삭제돼요)</span>
+              </label>
+              <div className="row-btns">
+                <button className="ghost" disabled={!server.url} onClick={async () => {
+                  setServerMsg('확인 중…');
+                  try { setServerMsg('✓ ' + (await checkServer(server))); } catch (e) { setServerMsg('✕ ' + (e as Error).message); }
+                }}>연결 확인</button>
+                {serverReady && photos.scan && (
+                  <button className="ghost" onClick={() => { startSplatJob(photos); setTab('avatar'); }}>지금 스캔으로 실사 만들기</button>
+                )}
+              </div>
+              {serverMsg && <p className="muted small">{serverMsg}</p>}
+              {serverReady && photos.scan && photos.scan.frames.length < 15 && (
+                <p className="muted small">지금 스캔은 각도가 적어요({photos.scan.frames.length}개). 서버 연결 후 다시 스캔하면 더 많은 각도로 찍혀 더 선명해져요.</p>
+              )}
+            </div>
+            <p className="muted small privacy">사진과 정보는 이 기기 안에만 저장돼요. 실사 머리 서버를 연결한 경우에만, 동의 후 내 서버로 전송돼요.</p>
           </div>
         )}
       </main>

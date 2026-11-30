@@ -4,6 +4,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { buildAvatar, type AvatarParts } from '../avatar/buildAvatar';
 import { buildHead, type HeadResult } from '../avatar/buildHead';
 import { composeHeadTexture } from '../lib/image';
+import { SPLAT_ORIGIN } from '../lib/splatJob';
 import type { AvatarStyle, Photos, Profile } from '../lib/types';
 
 interface Props {
@@ -13,11 +14,15 @@ interface Props {
   autoRotate?: boolean;
   /** 부모가 viewRef.current('front' | 'side' | 'back' | 'face') 로 시점 전환 */
   viewRef?: React.MutableRefObject<((v: AvatarView) => void) | null>;
+  /** 실사 머리 (서버에서 만든 3D 가우시안 .ply) */
+  splatHead?: ArrayBuffer | null;
 }
 
 export type AvatarView = 'front' | 'side' | 'back' | 'face';
 
 interface Ctx {
+  renderer: THREE.WebGLRenderer;
+  spark?: THREE.Object3D;
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
   controls: OrbitControls;
@@ -44,7 +49,7 @@ function flyTo(ctx: Ctx, view: AvatarView) {
 }
 
 /** three.js 씬: 아바타를 마우스/터치로 돌려볼 수 있음 */
-export default function Avatar3D({ profile, photos, style, autoRotate, viewRef }: Props) {
+export default function Avatar3D({ profile, photos, style, autoRotate, viewRef, splatHead }: Props) {
   const mountRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<Ctx | null>(null);
   const [avatarVersion, setAvatarVersion] = useState(0);
@@ -91,7 +96,7 @@ export default function Avatar3D({ profile, photos, style, autoRotate, viewRef }
     controls.maxDistance = 7;
     controls.target.set(0, 0.9, 0);
 
-    const ctx: Ctx = { scene, camera, controls, H: 1.65, headY: 1.55 };
+    const ctx: Ctx = { renderer, scene, camera, controls, H: 1.65, headY: 1.55 };
     sceneRef.current = ctx;
     controls.addEventListener('start', () => { ctx.anim = undefined; }); // 손으로 돌리면 애니메이션 중단
 
@@ -202,9 +207,23 @@ export default function Avatar3D({ profile, photos, style, autoRotate, viewRef }
       if (cancelled) return;
       if (lm && photos.face.front) {
         // 실제 얼굴 형상 머리
+        // 실사 머리: Spark 렌더러는 용량이 커서 필요할 때만 불러옴
+        let splat: THREE.Object3D | undefined;
+        if (splatHead) {
+          try {
+            const { SparkRenderer, SplatMesh, SplatFileType } = await import('@sparkjsdev/spark');
+            if (!ctx.spark) { ctx.spark = new SparkRenderer({ renderer: ctx.renderer }); ctx.scene.add(ctx.spark); }
+            const m = new SplatMesh({ fileBytes: splatHead.slice(0), fileType: SplatFileType.PLY });
+            await m.initialized;
+            splat = m;
+          } catch (e) {
+            console.warn('실사 머리 불러오기 실패', e);
+          }
+          if (cancelled) return;
+        }
         const head = await buildHead({
           landmarks: lm, frontPhoto: photos.face.front, baseTexture: base, headWidth: a.headAnchor.width,
-          scan: photos.scan, skinTone: style.skinTone,
+          scan: photos.scan, skinTone: style.skinTone, splat, splatOrigin: SPLAT_ORIGIN,
         });
         if (cancelled) { head.dispose(); return; }
         removeRealHead();
@@ -226,7 +245,7 @@ export default function Avatar3D({ profile, photos, style, autoRotate, viewRef }
       a.headMaterial.needsUpdate = true;
     })();
     return () => { cancelled = true; };
-  }, [photos.face, photos.frontLandmarks, photos.scan, style.skinTone, style.underwearColor, avatarVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [photos.face, photos.frontLandmarks, photos.scan, splatHead, style.skinTone, style.underwearColor, avatarVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return <div ref={mountRef} className="avatar-canvas" />;
 }

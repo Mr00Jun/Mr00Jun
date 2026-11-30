@@ -195,6 +195,9 @@ export async function buildHead(opts: {
   headWidth: number; // 미터
   scan?: FaceScan; // 영상 스캔: 있으면 얼굴/머리 텍스처를 여러 각도에서 합성
   skinTone?: string;
+  /** 실사 머리(3D 가우시안). 좌표 = 정면 크롭 좌표 - splatOrigin. 있으면 메시 머리 대신 표시 */
+  splat?: THREE.Object3D;
+  splatOrigin?: [number, number, number];
 }): Promise<HeadResult> {
   const { landmarks, frontPhoto, baseTexture, headWidth, scan } = opts;
   const views = scan?.frames.length ? await loadViews(scan, landmarks) : null;
@@ -431,6 +434,18 @@ export async function buildHead(opts: {
   const group = new THREE.Group();
   const inner = new THREE.Group();
   inner.add(skull, faceMesh);
+  if (opts.splat) {
+    // 크롭 좌표 → P(x-0.5, 0.5-y, -z) → M(머리 로컬). 회전+균일 스케일이므로 분해해서 적용
+    const o = opts.splatOrigin ?? [0, 0, 0];
+    const T = new THREE.Matrix4()
+      .copy(M)
+      .multiply(new THREE.Matrix4().makeRotationX(Math.PI))
+      .multiply(new THREE.Matrix4().makeTranslation(o[0] - 0.5, o[1] - 0.5, o[2]));
+    T.decompose(opts.splat.position, opts.splat.quaternion, opts.splat.scale);
+    inner.add(opts.splat);
+    skull.visible = false;
+    faceMesh.visible = false;
+  }
   inner.position.set(0, -chinY, -(cz + rz * 0.15));
   group.add(inner);
   for (const m of [skull, faceMesh]) { m.castShadow = true; m.receiveShadow = true; }

@@ -5,18 +5,22 @@ import type { CapturedFrame } from '../lib/faceScan';
 interface Props {
   onDone: (frames: CapturedFrame[]) => void;
   onClose: () => void;
+  /** 실사(서버) 모드: 5° 간격으로 더 많은 각도를 모음 */
+  dense?: boolean;
 }
 
 // 각도 칸: +가 본인 기준 왼쪽으로 돌린 것 (거울 화면에서 화면 왼쪽)
-const BINS = [50, 40, 30, 20, 10, 0, -10, -20, -30, -40, -50];
-const REQUIRED = BINS.filter((b) => Math.abs(b) <= 30); // 측정 yaw 는 실제보다 작게 나오는 편이라 ±30 이면 충분
-const BIN_TOL = 5;
+const NORMAL = { bins: [50, 40, 30, 20, 10, 0, -10, -20, -30, -40, -50], tol: 5 };
+const DENSE = { bins: Array.from({ length: 25 }, (_, i) => 60 - i * 5), tol: 2.5 };
 
 /**
  * 영상 스캔: 정면을 본 뒤 고개를 천천히 왼쪽 → 오른쪽으로 돌리면
  * 각도별로 가장 좋은 프레임을 골라 모은다. 필요한 각도가 다 모이면 자동 완료.
  */
-export default function VideoScan({ onDone, onClose }: Props) {
+export default function VideoScan({ onDone, onClose, dense }: Props) {
+  const { bins: BINS, tol: BIN_TOL } = dense ? DENSE : NORMAL;
+  // 측정 yaw 는 실제보다 작게 나오는 편이라 ±30 이면 충분
+  const REQUIRED = BINS.filter((b) => Math.abs(b) <= 30);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [filled, setFilled] = useState<Set<number>>(new Set());
@@ -154,7 +158,7 @@ export default function VideoScan({ onDone, onClose }: Props) {
       <div className="scan-bins" aria-label={`각도 ${count}/${REQUIRED.length}`}>
         <span className="muted small">왼쪽</span>
         {BINS.map((b) => (
-          <i key={b} className={`${filled.has(b) ? 'on' : ''} ${REQUIRED.includes(b) ? '' : 'extra'} ${b === 0 ? 'center' : ''}`} />
+          <i key={b} className={`${filled.has(b) ? 'on' : ''} ${REQUIRED.includes(b) ? '' : 'extra'} ${b === 0 ? 'center' : ''} ${dense ? 'thin' : ''}`} />
         ))}
         <span className="muted small">오른쪽</span>
       </div>
