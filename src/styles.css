@@ -207,3 +207,15 @@ code { background: var(--surface2); padding: 1px 5px; border-radius: 4px; font-s
 .metrics-grid em { position: absolute; top: 6px; right: 6px; font-style: normal; font-size: 9px; color: var(--accent); }
 .avatar-metrics .metrics { margin-top: 12px; }
 .file-btn { cursor: pointer; display: inline-flex; align-items: center; }
+
+/* body scan */
+.camera-box.tall { aspect-ratio: 3 / 4; }
+.guide-body.ok { border-color: #7ee2a0; }
+.body-ring { display: flex; align-items: center; gap: 12px; padding: 12px 16px 0; }
+.body-ring svg { width: 84px; height: 84px; flex: none; transform: rotate(0deg); }
+.body-ring circle { stroke: var(--surface2); }
+.body-ring circle.on { stroke: #7ee2a0; }
+.body-ring text { fill: var(--text); font-size: 16px; font-weight: 700; }
+.body-ring .guide-msg { margin: 0; flex: 1; font-size: 14px; }
+.guide-steps ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; font-size: 14px; line-height: 1.5; }
+.guide-steps a { color: var(--accent); }

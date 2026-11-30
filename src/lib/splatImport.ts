@@ -48,3 +48,43 @@ export function cropSplatPly(buf: ArrayBuffer, meta: { center: number[]; radius:
   keep.forEach((i, j) => out.set(src.subarray(i * stride, (i + 1) * stride), header.length + j * stride));
   return { bytes: out.buffer, total: count, kept: keep.length };
 }
+
+/**
+ * 전신 실사 .ply: 사람 원통 범위 밖(배경/부유물) 제거. 얼굴 실사 머리를 따로 붙일 땐 목 위를 잘라냄.
+ * 좌표: 학습 데이터와 같음 (발밑 몸 중심 원점, y 아래가 +)
+ */
+export function cropBodyPly(buf: ArrayBuffer, m: { radius: number; minY: number; maxY: number; headCutY: number | null }) {
+  return filterPly(buf, (x, y, z) =>
+    Math.hypot(x, z) < m.radius && y > m.minY && y < m.maxY && (m.headCutY === null || y > m.headCutY));
+}
+
+function filterPly(buf: ArrayBuffer, keepFn: (x: number, y: number, z: number) => boolean) {
+  const bytes = new Uint8Array(buf);
+  const s = new TextDecoder().decode(bytes.subarray(0, Math.min(bytes.length, 64 * 1024)));
+  const hi = s.indexOf('end_header\n');
+  if (hi < 0) throw new Error('PLY 파일이 아니에요');
+  const text = s.slice(0, hi), hlen = new TextEncoder().encode(s.slice(0, hi + 11)).length;
+  if (!text.includes('format binary_little_endian 1.0')) throw new Error('binary PLY 만 지원해요');
+  let count = 0, stride = 0, inV = false;
+  const props: Record<string, number> = {};
+  for (const l of text.split('\n').map((x) => x.trim())) {
+    const p = l.split(/\s+/);
+    if (p[0] === 'element') { inV = p[1] === 'vertex'; if (inV) count = +p[2]; }
+    else if (p[0] === 'property' && inV) { props[p[2]] = stride; stride += SIZES[p[1]] ?? 4; }
+  }
+  const dv = new DataView(buf, hlen);
+  const keep: number[] = [];
+  for (let i = 0; i < count; i++) {
+    const b = i * stride;
+    const x = dv.getFloat32(b + props.x, true), y = dv.getFloat32(b + props.y, true), z = dv.getFloat32(b + props.z, true);
+    if (!keepFn(x, y, z)) continue;
+    if (props.opacity !== undefined && 1 / (1 + Math.exp(-dv.getFloat32(b + props.opacity, true))) <= 0.03) continue;
+    keep.push(i);
+  }
+  const header = new TextEncoder().encode(text.replace(/element vertex \d+/, `element vertex ${keep.length}`) + '\nend_header\n');
+  const out = new Uint8Array(header.length + keep.length * stride);
+  out.set(header, 0);
+  const src = new Uint8Array(buf, hlen);
+  keep.forEach((i, j) => out.set(src.subarray(i * stride, (i + 1) * stride), header.length + j * stride));
+  return { bytes: out.buffer, total: count, kept: keep.length };
+}

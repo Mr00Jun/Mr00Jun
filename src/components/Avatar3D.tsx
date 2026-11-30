@@ -6,6 +6,7 @@ import { buildHead, type HeadResult } from '../avatar/buildHead';
 import { composeHeadTexture } from '../lib/image';
 import { SPLAT_ORIGIN } from '../lib/splatJob';
 import { computeFaceMetrics } from '../lib/faceMetrics';
+import type { BodyScanData } from '../lib/bodyScan';
 import type { AvatarStyle, Photos, Profile } from '../lib/types';
 
 interface Props {
@@ -17,6 +18,9 @@ interface Props {
   viewRef?: React.MutableRefObject<((v: AvatarView) => void) | null>;
   /** 실사 머리 (서버에서 만든 3D 가우시안 .ply) */
   splatHead?: ArrayBuffer | null;
+  /** 전신 실사 (.ply, 몸 데이터셋 좌표) + 전신 스캔 정보. 있으면 마네킹 대신 표시 */
+  bodySplat?: ArrayBuffer | null;
+  bodyScan?: BodyScanData | null;
 }
 
 export type AvatarView = 'front' | 'side' | 'back' | 'face';
@@ -50,7 +54,7 @@ function flyTo(ctx: Ctx, view: AvatarView) {
 }
 
 /** three.js 씬: 아바타를 마우스/터치로 돌려볼 수 있음 */
-export default function Avatar3D({ profile, photos, style, autoRotate, viewRef, splatHead }: Props) {
+export default function Avatar3D({ profile, photos, style, autoRotate, viewRef, splatHead, bodySplat, bodyScan }: Props) {
   const mountRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<Ctx | null>(null);
   const [avatarVersion, setAvatarVersion] = useState(0);
@@ -257,6 +261,68 @@ export default function Avatar3D({ profile, photos, style, autoRotate, viewRef, 
     })();
     return () => { cancelled = true; };
   }, [photos.face, photos.frontLandmarks, photos.scan, splatHead, profile.measure?.head, style.skinTone, style.underwearColor, avatarVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ---- 전신 실사: 마네킹을 숨기고 실제 몸(+고해상도 실사 머리)을 표시 ----
+  useEffect(() => {
+    const ctx = sceneRef.current;
+    const a = ctx?.avatar;
+    if (!ctx || !a || !bodySplat || !bodyScan) return;
+    let cancelled = false;
+    const group = new THREE.Group();
+    (async () => {
+      const { SparkRenderer, SplatMesh, SplatFileType } = await import('@sparkjsdev/spark');
+      if (!ctx.spark) { ctx.spark = new SparkRenderer({ renderer: ctx.renderer }); ctx.scene.add(ctx.spark); }
+      const mpu = bodyScan.metersPerUnit;
+      const body = new SplatMesh({ fileBytes: bodySplat.slice(0), fileType: SplatFileType.PLY });
+      await body.initialized;
+      if (cancelled) return;
+      // 데이터셋 좌표(y 아래, 발밑 원점) → 아바타(미터, y 위)
+      body.quaternion.setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI);
+      body.scale.setScalar(mpu);
+      group.add(body);
+
+      const lm = photos.frontLandmarks;
+      const metrics = lm ? computeFaceMetrics(lm, profile.gender) : null;
+      if (splatHead && lm && metrics) {
+        // 얼굴 스캔(크롭 좌표) → 몸 좌표: 크기는 홍채 실측, 위치는 눈·코·입 대응점 평균으로
+        const k = metrics.mmPerUnit / 1000 / mpu;
+        const X = bodyScan.X;
+        const pairs = (ca: number, cb: number, ba: number, bb: number): [number, number][] => {
+          const cl = lm[ca * 3] < lm[cb * 3] ? [ca, cb] : [cb, ca];
+          const bl = X[ba * 3] < X[bb * 3] ? [ba, bb] : [bb, ba];
+          return [[cl[0], bl[0]], [cl[1], bl[1]]];
+        };
+        const corr: [number, number][] = [[1, 0], ...pairs(468, 473, 2, 5), ...pairs(61, 291, 9, 10)];
+        const T = [0, 0, 0];
+        for (const [c, b] of corr) for (let d = 0; d < 3; d++) T[d] += (X[b * 3 + d] - k * lm[c * 3 + d]) / corr.length;
+        const O = SPLAT_ORIGIN;
+        const origin = [bodyScan.center[0], bodyScan.floorY, bodyScan.center[1]];
+        const pb = [0, 1, 2].map((d) => (k * O[d] + T[d] - origin[d]) * mpu);
+        const head = new SplatMesh({ fileBytes: splatHead.slice(0), fileType: SplatFileType.PLY });
+        await head.initialized;
+        if (cancelled) return;
+        head.quaternion.copy(body.quaternion);
+        head.scale.setScalar(metrics.mmPerUnit / 1000);
+        head.position.set(pb[0], -pb[1], -pb[2]);
+        group.add(head);
+      }
+      // 촬영 중 카메라가 기울어 있어도 몸이 똑바로 서도록: 발목 중점 → 어깨 중점 방향을 수직으로
+      const X = bodyScan.X;
+      const mid = (i: number, j: number) => [0, 1, 2].map((d) => (X[i * 3 + d] + X[j * 3 + d]) / 2);
+      const sh = mid(11, 12), an = mid(27, 28);
+      const upAv = new THREE.Vector3(sh[0] - an[0], -(sh[1] - an[1]), -(sh[2] - an[2])).normalize();
+      group.quaternion.setFromUnitVectors(upAv, new THREE.Vector3(0, 1, 0));
+      ctx.scene.add(group);
+      a.group.visible = false;
+      ctx.headY = ((bodyScan.floorY - (bodyScan.X[1])) * mpu) || a.height * 0.92;
+    })().catch((e) => console.warn('전신 실사 표시 실패', e));
+    return () => {
+      cancelled = true;
+      ctx.scene.remove(group);
+      group.traverse((o) => (o as unknown as { dispose?: () => void }).dispose?.());
+      a.group.visible = true;
+    };
+  }, [bodySplat, bodyScan, splatHead, photos.frontLandmarks, avatarVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return <div ref={mountRef} className="avatar-canvas" />;
 }

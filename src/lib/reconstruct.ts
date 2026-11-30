@@ -14,6 +14,8 @@ type V3 = [number, number, number];
 export interface ReconFrame {
   /** 2D 관측: N개 점의 [x, y] (단위: 프레임 가로폭) */
   pts: Float64Array;
+  /** 점별 신뢰도(0~1). 있으면 가림 판정 대신 이 값을 가중치로 사용 (예: 몸 관절 visibility) */
+  conf?: Float64Array;
 }
 
 export interface ReconResult {
@@ -93,7 +95,7 @@ const smooth = (a: number, b: number, x: number) => {
  * @param ref 기준(정면) 프레임 번호 — 결과 좌표계를 이 프레임 카메라에 맞춤
  * @param tris 삼각형 (가림 판정용 법선 계산)
  */
-export function reconstruct(frames: ReconFrame[], init: Float64Array, ref: number, tris: Uint16Array, iters = 25): ReconResult {
+export function reconstruct(frames: ReconFrame[], init: Float64Array, ref: number, tris: Uint16Array | null, iters = 25): ReconResult {
   const K = frames.length;
   const N = init.length / 3;
   let X = Float64Array.from(init);
@@ -101,10 +103,9 @@ export function reconstruct(frames: ReconFrame[], init: Float64Array, ref: numbe
   const t = frames.map(() => new Float64Array(2));
 
   // 정면에서 얼굴 쪽을 향하는 법선이 카메라 쪽(-z)이 되도록 부호 결정
-  const n0 = vertexNormals(X, tris, N, 1);
-  const flip = n0.reduce((s, v) => s + v[2], 0) > 0 ? -1 : 1;
+  const flip = tris ? (vertexNormals(X, tris, N, 1).reduce((s, v) => s + v[2], 0) > 0 ? -1 : 1) : 1;
 
-  const W = frames.map(() => new Float64Array(N).fill(1));
+  const W = frames.map((f) => (f.conf ? Float64Array.from(f.conf, (c) => 0.02 + c) : new Float64Array(N).fill(1)));
 
   const solveCameras = () => {
     for (let k = 0; k < K; k++) {
@@ -137,6 +138,7 @@ export function reconstruct(frames: ReconFrame[], init: Float64Array, ref: numbe
   };
 
   const updateWeights = () => {
+    if (!tris) return; // 신뢰도 가중치를 그대로 사용
     const n = vertexNormals(X, tris, N, flip);
     for (let k = 0; k < K; k++) {
       const d = viewDir(A[k]);

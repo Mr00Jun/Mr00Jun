@@ -9,7 +9,20 @@ import {
   buildDataset, checkServer, deleteJob, fetchHead, pollJob, submitJob,
   datasetMeta, type ServerConfig, type SplatJobState,
 } from './lib/splatJob';
-import { cropSplatPly } from './lib/splatImport';
+import { cropBodyPly, cropSplatPly } from './lib/splatImport';
+import BodyScan, { type BodyFrame } from './components/BodyScan';
+import { bodyCropMeta, buildBodyDataset, processBodyScan, type BodyScanData } from './lib/bodyScan';
+
+const BRUSH_APK_URL = 'https://github.com/Mr00Jun/Mr00Jun/releases';
+
+/** zip 등 바이트를 휴대폰에 파일로 저장 */
+function saveBytes(bytes: Uint8Array, name: string, type: string) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([bytes as BlobPart], { type }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
 import { dbGet, dbSet } from './lib/db';
 import { extractSkinTone } from './lib/image';
 import { detectFaceLandmarks, LM } from './lib/faceMesh';
@@ -39,6 +52,10 @@ export default function App() {
   const [job, setJob] = useState<SplatJobState | null>(null);
   const [splatHead, setSplatHead] = useState<ArrayBuffer | null>(null);
   const [showSplat, setShowSplat] = useState(true);
+  const [bodyScanning, setBodyScanning] = useState(false);
+  const [bodyScan, setBodyScan] = useState<BodyScanData | null>(null);
+  const [bodySplat, setBodySplat] = useState<ArrayBuffer | null>(null);
+  const [bodyMsg, setBodyMsg] = useState<string | null>(null);
   const serverReady = !!(server.url && server.key && server.consent);
   const [processing, setProcessing] = useState<string | null>(null);
   const viewRef = useRef<((v: AvatarView) => void) | null>(null);
@@ -52,6 +69,9 @@ export default function App() {
         dbGet<ClothItem[]>('closet'), dbGet<boolean>('onboarded'),
         dbGet<ServerConfig>('server'), dbGet<SplatJobState>('splatJob'), dbGet<ArrayBuffer>('splatHead'),
       ]);
+      const [bs, bsp] = await Promise.all([dbGet<BodyScanData>('bodyScan'), dbGet<ArrayBuffer>('bodySplat')]);
+      if (bs) setBodyScan(bs);
+      if (bsp) setBodySplat(bsp);
       if (sv) setServer(sv);
       if (jb) setJob(jb);
       if (sh) setSplatHead(sh);
@@ -73,6 +93,23 @@ export default function App() {
   useEffect(() => { if (loaded) dbSet('server', server); }, [server, loaded]);
   useEffect(() => { if (loaded) dbSet('splatJob', job); }, [job, loaded]);
   useEffect(() => { if (loaded) dbSet('splatHead', splatHead); }, [splatHead, loaded]);
+  useEffect(() => { if (loaded) dbSet('bodyScan', bodyScan); }, [bodyScan, loaded]);
+  useEffect(() => { if (loaded) dbSet('bodySplat', bodySplat); }, [bodySplat, loaded]);
+
+  const onBodyScanDone = async (frames: BodyFrame[]) => {
+    setBodyScanning(false);
+    setProcessing('전신 스캔 처리 중…');
+    try {
+      const b = await processBodyScan(frames, profile.heightCm, (m) => setProcessing(m));
+      setBodyScan(b);
+      setBodySplat(null);
+      setBodyMsg(`✓ ${b.frames.length}개 방향으로 전신 스캔 완료. 이제 학습 데이터를 내보내 Brush 로 학습하세요.`);
+    } catch (e) {
+      setBodyMsg('✕ ' + (e as Error).message);
+    } finally {
+      setProcessing(null);
+    }
+  };
 
   // 실사 머리 작업 진행 확인 (앱을 껐다 켜도 이어서 확인)
   useEffect(() => {
@@ -218,6 +255,7 @@ export default function App() {
   const overlays = (
     <>
       {scanning && <VideoScan dense={serverReady} onDone={onScanDone} onClose={() => setScanning(false)} />}
+      {bodyScanning && <BodyScan onDone={onBodyScanDone} onClose={() => setBodyScanning(false)} />}
       {processing && (
         <div className="modal processing">
           <div className="spinner" />
@@ -315,7 +353,8 @@ export default function App() {
         {tab === 'avatar' && (
           <div className="avatar-page">
             <div className="stage">
-              <Avatar3D profile={profile} photos={photos} style={style} viewRef={viewRef} splatHead={showSplat ? splatHead : null} />
+              <Avatar3D profile={profile} photos={photos} style={style} viewRef={viewRef} splatHead={showSplat ? splatHead : null}
+                bodySplat={showSplat ? bodySplat : null} bodyScan={bodyScan} />
               <div className="view-btns">
                 {([['front', '정면'], ['side', '옆'], ['back', '뒤'], ['face', '얼굴']] as const).map(([k, l]) => (
                   <button key={k} className={view === k ? 'on' : ''} onClick={() => { setView(k); viewRef.current?.(k); }}>{l}</button>
@@ -328,7 +367,7 @@ export default function App() {
                     {job.status === 'error' ? '⚠︎ 실사 머리 실패' : `✨ 실사 머리 ${Math.round(job.progress * 100)}%`}
                   </span>
                 )}
-                {splatHead && (
+                {(splatHead || bodySplat) && (
                   <button className={`chip-status toggle ${showSplat ? 'on' : ''}`} onClick={() => setShowSplat(!showSplat)}>
                     {showSplat ? '실사 ON' : '실사 OFF'}
                   </button>
@@ -384,6 +423,49 @@ export default function App() {
             {metricsCard}
             <h2>전신 사진 <span className="muted small">선택</span></h2>
             <PhotoSlots mode="body" slots={BODY_SLOTS} values={photos.body} onChange={setBody} />
+            <h2>실사로 만들기 <span className="muted small">휴대폰만으로</span></h2>
+            <div className="more more-body server-box guide-steps">
+              <ol>
+                <li><b>얼굴</b>: 위의 '영상으로 얼굴 스캔' → 아래 <b>얼굴 학습 데이터 내보내기</b></li>
+                <li><b>몸</b>: 아래 <b>전신 스캔</b> → <b>전신 학습 데이터 내보내기</b></li>
+                <li><a href={BRUSH_APK_URL} target="_blank" rel="noreferrer">Brush 앱(APK) 받기</a> → 설치 (처음 한 번, '출처를 알 수 없는 앱' 허용)</li>
+                <li>Brush 에서 내보낸 zip 열기 → 학습 (휴대폰 GPU 로 10~30분, 충전기 연결 권장) → <b>Export</b> 로 .ply 저장</li>
+                <li>여기서 <b>실사 파일 불러오기</b> → 아바타가 실사로 바뀜 (얼굴은 몸 위에 자동 정렬)</li>
+              </ol>
+            </div>
+
+            <h2>전신 <span className="muted small">마네킹 대신 실제 몸</span></h2>
+            <div className="more more-body server-box">
+              <p className="muted small">
+                몸에 붙는 옷을 입고 팔을 살짝 벌린 채 서 있으면, 도와주는 사람이 휴대폰으로 주위를 한 바퀴 돌며 찍어요.
+                혼자라면 휴대폰을 세워두고 제자리에서 천천히 돌아도 돼요.
+              </p>
+              <button className="primary" onClick={() => setBodyScanning(true)}>🧍 {bodyScan ? '전신 다시 스캔' : '전신 스캔'}</button>
+              <div className="row-btns">
+                <button className="ghost" disabled={!bodyScan} onClick={async () => {
+                  setProcessing('전신 학습 데이터 만드는 중…');
+                  try { saveBytes(await buildBodyDataset(bodyScan!), 'fitme-body-dataset.zip', 'application/zip'); } finally { setProcessing(null); }
+                }}>전신 학습 데이터 내보내기 (.zip)</button>
+                <label className="ghost file-btn">
+                  전신 실사 파일 불러오기 (.ply)
+                  <input type="file" accept=".ply" hidden disabled={!bodyScan} onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    if (!f || !bodyScan) return;
+                    try {
+                      const r = cropBodyPly(await f.arrayBuffer(), bodyCropMeta(bodyScan, !!splatHead));
+                      if (!r.kept) throw new Error('사람 영역에 해당하는 점이 없어요. 이 앱에서 내보낸 전신 데이터로 학습한 파일인지 확인해 주세요.');
+                      setBodySplat(r.bytes);
+                      setShowSplat(true);
+                      setBodyMsg(`✓ 전신 실사 적용 (${r.kept.toLocaleString()} / ${r.total.toLocaleString()} 점)${splatHead ? ' · 얼굴 실사와 합침' : ''}`);
+                      setTab('avatar');
+                    } catch (err) { setBodyMsg('✕ ' + (err as Error).message); }
+                    e.target.value = '';
+                  }} />
+                </label>
+              </div>
+              {bodyMsg && <p className="muted small">{bodyMsg}</p>}
+            </div>
+
             <h2>실사 머리 <span className="muted small">내 GPU 서버</span></h2>
             <div className="more more-body server-box">
               <p className="muted small">
@@ -415,7 +497,7 @@ export default function App() {
               </div>
               {serverMsg && <p className="muted small">{serverMsg}</p>}
             </div>
-            <h2>실사 머리 <span className="muted small">서버 없이 (휴대폰/PC 학습기)</span></h2>
+            <h2>얼굴 실사 <span className="muted small">Brush 학습 데이터</span></h2>
             <div className="more more-body server-box">
               <p className="muted small">
                 영상 스캔 데이터를 내보내 <b>Brush</b>(안드로이드·PC 에서 돌아가는 무료 3D 가우시안 학습기)로 학습한 뒤,
@@ -432,9 +514,9 @@ export default function App() {
                     a.click();
                     setTimeout(() => URL.revokeObjectURL(a.href), 10000);
                   } finally { setProcessing(null); }
-                }}>학습 데이터 내보내기 (.zip)</button>
+                }}>얼굴 학습 데이터 내보내기 (.zip)</button>
                 <label className="ghost file-btn">
-                  실사 파일 불러오기 (.ply)
+                  얼굴 실사 파일 불러오기 (.ply)
                   <input type="file" accept=".ply" hidden disabled={!photos.frontLandmarks} onChange={async (e) => {
                     const f = e.target.files?.[0];
                     if (!f || !photos.frontLandmarks) return;
