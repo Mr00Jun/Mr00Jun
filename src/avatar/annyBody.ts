@@ -19,6 +19,7 @@ export interface AnnyData {
   meta: AnnyMeta;
   template: Float32Array; // nVerts*3 (데시미터)
   index: Uint16Array; // nTris*3
+  uv: Float32Array; // nBody*2 (MakeHuman 기본 텍스처 좌표)
   offsets: Int8Array; // targets × nVerts × 3
 }
 
@@ -31,12 +32,13 @@ export function loadAnny(): Promise<AnnyData> {
         fetch(`${base}.json`).then((r) => r.json() as Promise<AnnyMeta>),
         fetch(`${base}.bin`).then((r) => { if (!r.ok) throw new Error('인체 모델을 받지 못했어요'); return r.arrayBuffer(); }),
       ]);
-      const tBytes = meta.nVerts * 3 * 4, iBytes = meta.nTris * 3 * 2;
+      const tBytes = meta.nVerts * 3 * 4, iBytes = meta.nTris * 3 * 2, uBytes = meta.nBody * 2 * 4;
       return {
         meta,
         template: new Float32Array(buf, 0, meta.nVerts * 3),
         index: new Uint16Array(buf, tBytes, meta.nTris * 3),
-        offsets: new Int8Array(buf, tBytes + iBytes, meta.targets.length * meta.nVerts * 3),
+        uv: new Float32Array(buf, tBytes + iBytes, meta.nBody * 2),
+        offsets: new Int8Array(buf, tBytes + iBytes + uBytes, meta.targets.length * meta.nVerts * 3),
       };
     })();
     loading.catch(() => { loading = null; });
@@ -68,6 +70,7 @@ export function phenotypeOf(p: Profile): Phenotype {
 export interface AnnyBody {
   positions: Float32Array; // 본체 정점 (미터, 발바닥 y=0)
   index: Uint16Array;
+  uv: Float32Array;
   joints: Record<string, THREE.Vector3>;
 }
 
@@ -102,5 +105,5 @@ export function blendAnny(d: AnnyData, ph: Phenotype, heightM: number): AnnyBody
   for (let i = 0; i < N; i++) { pos[i * 3] *= s; pos[i * 3 + 1] = (pos[i * 3 + 1] - minY) * s; pos[i * 3 + 2] *= s; }
   const joints: Record<string, THREE.Vector3> = {};
   for (const [name, i] of Object.entries(d.meta.joints)) joints[name.replace('joint-', '')] = new THREE.Vector3(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
-  return { positions: pos.subarray(0, nb * 3), index: d.index, joints };
+  return { positions: pos.subarray(0, nb * 3), index: d.index, uv: d.uv, joints };
 }

@@ -27,7 +27,7 @@ const smooth = (a: number, b: number, x: number) => {
 };
 
 // ---------- 다각도 샘플링 (영상 스캔이 있을 때) ----------
-interface View {
+export interface View {
   data: Uint8ClampedArray; w: number; h: number;
   A: number[]; t: number[];
   mask?: { data: Uint8ClampedArray; w: number; h: number };
@@ -80,7 +80,7 @@ async function pixels(src: string) {
   return { data: ctx.getImageData(0, 0, c.width, c.height).data, w: c.width, h: c.height };
 }
 
-async function loadViews(scan: FaceScan, lm: number[]): Promise<View[]> {
+export async function loadViews(scan: FaceScan, lm: number[]): Promise<View[]> {
   return Promise.all(scan.frames.map(async (f) => {
     const img = await pixels(f.image);
     const mask = f.mask ? await pixels(f.mask) : undefined;
@@ -96,7 +96,7 @@ async function loadViews(scan: FaceScan, lm: number[]): Promise<View[]> {
  * 크롭 좌표의 3D 점(+법선)을 모든 프레임에 투영해, 그 부위를 가장 정면으로 본 프레임 위주로 색을 섞는다.
  * 배경 마스크 밖(배경)은 쓰지 않는다. 반환: [r,g,b,가중치합]
  */
-function sampleViews(views: View[], x: number, y: number, z: number, nx: number, ny: number, nz: number, out: number[], power = 4, zEps = 0.012) {
+export function sampleViews(views: View[], x: number, y: number, z: number, nx: number, ny: number, nz: number, out: number[], power = 4, zEps = 0.012) {
   let r = 0, g = 0, b = 0, ws = 0;
   for (const v of views) {
     const facing = -(nx * v.d[0] + ny * v.d[1] + nz * v.d[2]);

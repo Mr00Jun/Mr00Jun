@@ -4,6 +4,8 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { buildAvatar, type AvatarParts } from '../avatar/buildAvatar';
 import { blendAnny, loadAnny, phenotypeOf, type AnnyData } from '../avatar/annyBody';
 import { buildAnnyAvatar } from '../avatar/annyAvatar';
+import { personalizeHead } from '../avatar/annyHead';
+import { sampleHairColor } from '../lib/image';
 import { buildHead, type HeadResult } from '../avatar/buildHead';
 import { composeHeadTexture } from '../lib/image';
 import { SPLAT_ORIGIN } from '../lib/splatJob';
@@ -202,6 +204,49 @@ export default function Avatar3D({ profile, photos, style, autoRotate, viewRef, 
         ctx.realHead = undefined;
       }
     };
+    // ---- 사람 체형 모델: 원래 머리를 내 얼굴로 (실사 스플랫 머리가 없을 때) ----
+    const resetAnny = () => {
+      if (!a.anny) return;
+      const attr = a.anny.mesh.geometry.attributes.position as THREE.BufferAttribute;
+      (attr.array as Float32Array).set(a.anny.base);
+      attr.needsUpdate = true;
+      a.anny.mesh.geometry.computeVertexNormals();
+      a.skinMaterial.map?.dispose();
+      a.skinMaterial.map = null;
+      a.skinMaterial.color.set(style.skinTone);
+      a.skinMaterial.needsUpdate = true;
+    };
+    if (a.anny && photos.frontLandmarks && photos.face.front && !splatHead) {
+      removeRealHead();
+      const lm = photos.frontLandmarks, front = photos.face.front;
+      const metrics = computeFaceMetrics(lm, profile.gender);
+      (async () => {
+        const hairPoint: [number, number] = [lm[10 * 3], lm[10 * 3 + 1] - (lm[152 * 3 + 1] - lm[10 * 3 + 1]) * 0.2];
+        const hairColor = (await sampleHairColor(front, hairPoint)) ?? '#2a211c';
+        const r = await personalizeHead({
+          positions: a.anny!.base, index: a.anny!.index, uv: a.anny!.uv, joints: a.anny!.joints,
+          landmarks: lm, mmPerUnit: metrics?.mmPerUnit ?? 0.35, frontPhoto: front, scan: photos.scan,
+          skinTone: style.skinTone, hairColor,
+        });
+        if (cancelled) return;
+        const attr = a.anny!.mesh.geometry.attributes.position as THREE.BufferAttribute;
+        (attr.array as Float32Array).set(r.positions);
+        attr.needsUpdate = true;
+        a.anny!.mesh.geometry.computeVertexNormals();
+        const tex = new THREE.CanvasTexture(r.texture);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = 4;
+        a.skinMaterial.map?.dispose();
+        a.skinMaterial.map = tex;
+        a.skinMaterial.color.set('#ffffff');
+        a.skinMaterial.needsUpdate = true;
+        const eyeY = (a.anny!.joints['l-eye'].y + a.anny!.joints['r-eye'].y) / 2;
+        ctx.headY = eyeY - 0.03;
+      })().catch((e) => console.warn('얼굴 입히기 실패', e));
+      return () => { cancelled = true; };
+    }
+    resetAnny();
+
     const hasFace = photos.face.front || photos.face.side || photos.face.back;
     if (!hasFace) {
       removeRealHead();

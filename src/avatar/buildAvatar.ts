@@ -38,6 +38,8 @@ export interface AvatarParts {
   underwearMaterial: THREE.MeshStandardMaterial;
   /** 실제 사람 체형 모델(Anny)로 만든 경우 */
   isAnny?: boolean;
+  /** Anny: 몸 메시와 얼굴을 입히기 전 원래 정점 (얼굴을 바꿀 때마다 여기서 다시 계산) */
+  anny?: { mesh: THREE.Mesh; base: Float32Array; index: Uint16Array; uv: Float32Array; joints: Record<string, THREE.Vector3> };
 }
 
 import { bmiOf } from './bodyMath';

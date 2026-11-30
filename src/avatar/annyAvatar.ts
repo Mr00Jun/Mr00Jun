@@ -80,7 +80,9 @@ export function buildAnnyAvatar(p: Profile, skin: string, underwear: string, bod
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   geo.setIndex(new THREE.BufferAttribute(Uint16Array.from(body.index), 1));
+  geo.setAttribute('uv', new THREE.BufferAttribute(Float32Array.from(body.uv), 2));
   geo.computeVertexNormals();
+  const basePositions = Float32Array.from(pos);
 
   const skinMaterial = new THREE.MeshStandardMaterial({ color: skin, roughness: 0.6, metalness: 0 });
   const headMaterial = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.65 });
@@ -142,5 +144,6 @@ uniform vec3 uwColor; uniform float uwTop, uwCrotch, uwLegCut, uwLegDrop, uwHalf
     headAnchor: { chinY: J.neck.y + 0.02 * H, width: H * (female ? 0.09 : 0.094) },
     skinMaterial, headMaterial, underwearMaterial,
     isAnny: true,
+    anny: { mesh: bodyMesh, base: basePositions, index: body.index, uv: body.uv, joints: J },
   } as AvatarParts;
 }
