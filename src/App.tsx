@@ -13,7 +13,7 @@ import { cropBodyPly, cropSplatPly } from './lib/splatImport';
 import BodyScan, { type BodyFrame } from './components/BodyScan';
 import { bodyCropMeta, buildBodyDataset, processBodyScan, type BodyScanData } from './lib/bodyScan';
 
-const BRUSH_APK_URL = 'https://github.com/Mr00Jun/Mr00Jun/releases';
+const BRUSH_APK_URL = 'https://github.com/Mr00Jun/Mr00Jun/releases/download/brush-android-d43bd1e/brush-android.apk';
 
 /** zip 등 바이트를 휴대폰에 파일로 저장 */
 function saveBytes(bytes: Uint8Array, name: string, type: string) {
