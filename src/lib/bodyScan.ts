@@ -22,7 +22,7 @@ export interface BodyScanData {
 const cross = (a: number[], b: number[]) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const norm = (a: number[]) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
 
-async function maskOf(canvas: HTMLCanvasElement): Promise<string | undefined> {
+export async function maskOf(canvas: HTMLCanvasElement): Promise<string | undefined> {
   try {
     const pl = await getPoseLandmarker('IMAGE');
     const res = pl.detect(canvas);
@@ -219,4 +219,41 @@ async function visualHullSeed(b: BodyScanData, origin: number[]): Promise<string
   // 너무 많으면 고르게 줄이기 (학습 시작점으로 3만 개면 충분)
   if (out.length > 30000) { const st = out.length / 30000; return Array.from({ length: 30000 }, (_, i) => out[Math.floor(i * st)]); }
   return out;
+}
+
+/**
+ * 3D 로 입어보기: 전신 스캔의 각 방향 사진에 가상 피팅 AI 로 옷을 입힌 뒤,
+ * 같은 카메라 위치 그대로 새 학습 데이터로 만든다 (→ Brush 학습 → 옷 입은 실사 3D).
+ * 옷을 여러 벌 고르면 방향마다 순서대로 겹쳐 입힘. 실패한 방향(주로 등 쪽)은 건너뜀.
+ */
+export async function dressBodyScan(
+  b: BodyScanData,
+  dressOne: (person: string, idx: number) => Promise<string>,
+  maxViews: number,
+  onProgress?: (m: string) => void,
+): Promise<{ scan: BodyScanData; used: number; failed: number }> {
+  // 방향이 고르게 퍼지도록 고르기 (앞쪽 우선: 쇼핑몰 사진은 대부분 앞모습)
+  const sorted = [...b.frames].sort((x, y) => Math.min(x.yaw, 360 - x.yaw) - Math.min(y.yaw, 360 - y.yaw));
+  const step = Math.max(1, sorted.length / maxViews);
+  const pick = Array.from({ length: Math.min(maxViews, sorted.length) }, (_, i) => sorted[Math.floor(i * step)]);
+  const out: BodyScanData['frames'] = [];
+  let failed = 0;
+  for (let i = 0; i < pick.length; i++) {
+    const f = pick[i];
+    onProgress?.(`방향 ${i + 1}/${pick.length} 입히는 중 (${Math.round(f.yaw)}°)`);
+    try {
+      const dressed = await dressOne(f.image, i);
+      // 결과를 원래 프레임 크기로 맞춤 (카메라 위치를 그대로 쓰기 위해)
+      const img = await new Promise<HTMLImageElement>((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = dressed; });
+      const c = document.createElement('canvas');
+      c.width = f.w; c.height = f.h;
+      c.getContext('2d')!.drawImage(img, 0, 0, f.w, f.h);
+      out.push({ ...f, image: c.toDataURL('image/jpeg', 0.92), mask: (await maskOf(c)) ?? f.mask });
+    } catch (e) {
+      console.warn('입히기 실패한 방향', f.yaw, e);
+      failed++;
+    }
+  }
+  if (out.length < 6) throw new Error(`옷을 입힌 방향이 너무 적어요 (${out.length}개). 정면이 잘 보이는 전신 스캔으로 다시 시도해 주세요.`);
+  return { scan: { ...b, frames: out, createdAt: Date.now() }, used: out.length, failed };
 }

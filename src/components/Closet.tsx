@@ -4,6 +4,7 @@ import { fileToDataUrl, removeBackground } from '../lib/image';
 import { analyzeGarment, type GarmentKind } from '../lib/garment';
 import { tryOn, tryOnReady, type TryOnCategory, type TryOnConfig } from '../lib/tryon';
 import { CLOTH_CATEGORIES, type ClothCategory, type ClothItem, type Look } from '../lib/types';
+import { buildBodyDataset, dressBodyScan, type BodyScanData } from '../lib/bodyScan';
 
 interface Props {
   items: ClothItem[];
@@ -15,6 +16,8 @@ interface Props {
   onMyPhoto: (p: string) => void;
   tryCfg: TryOnConfig;
   onOpenSettings: () => void;
+  /** 전신 스캔 (3D 로 입어보기에 사용) */
+  bodyScan: BodyScanData | null;
 }
 
 interface DraftPiece { image: string; name: string; category: ClothCategory; keep: boolean }
@@ -23,7 +26,9 @@ const KIND_TO_CAT: Record<GarmentKind, ClothCategory> = { top: 'top', bottom: 'b
 const CAT_TO_TRYON: Partial<Record<ClothCategory, TryOnCategory>> = { top: 'tops', outer: 'tops', bottom: 'bottoms', dress: 'one-pieces' };
 const uid = () => crypto.randomUUID?.() ?? String(Date.now() + Math.random());
 
-export default function Closet({ items, onChange, looks, onLooksChange, myPhoto, onMyPhoto, tryCfg, onOpenSettings }: Props) {
+const VIEWS_3D = 12;
+
+export default function Closet({ items, onChange, looks, onLooksChange, myPhoto, onMyPhoto, tryCfg, onOpenSettings, bodyScan }: Props) {
   const [view, setView] = useState<'clothes' | 'looks'>('clothes');
   const [filter, setFilter] = useState<ClothCategory | 'all'>('all');
   const [busy, setBusy] = useState<string | null>(null);
@@ -87,6 +92,35 @@ export default function Closet({ items, onChange, looks, onLooksChange, myPhoto,
     }
   };
 
+  // ---- 3D 로 입어보기: 전신 스캔 모든 방향에 입힘 → Brush 학습 데이터 ----
+  const [plan3d, setPlan3d] = useState<string[] | null>(null);
+  const run3d = async (ids: string[]) => {
+    setPlan3d(null);
+    if (!bodyScan) return;
+    const garments = ids.map((id) => items.find((i) => i.id === id)!).filter(Boolean);
+    setBusy('3D 입어보기 준비 중…');
+    try {
+      const r = await dressBodyScan(bodyScan, async (person) => {
+        let img = person;
+        for (const g of garments) {
+          img = await tryOn(tryCfg, { person: img, garment: g.source ?? g.image, category: CAT_TO_TRYON[g.category] ?? 'auto' });
+        }
+        return img;
+      }, VIEWS_3D, (m) => setBusy(m));
+      setBusy('학습 데이터 만드는 중…');
+      const zip = await buildBodyDataset(r.scan);
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([zip as BlobPart], { type: 'application/zip' }));
+      a.download = `fitme-dressed-${garments.map((g) => g.name).join('-')}.zip`;
+      a.click();
+      alert(`옷 입힌 ${r.used}개 방향으로 학습 데이터를 만들었어요${r.failed ? ` (실패 ${r.failed}개 방향 제외)` : ''}.\n\nBrush 앱에서 이 zip 을 학습한 뒤 Export 한 .ply 를 '내 정보 → 전신 실사 파일 불러오기'로 올리면, 옷 입은 실사 3D 가 아바타에 적용돼요.`);
+    } catch (e) {
+      alert((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const shown = filter === 'all' ? items : items.filter((i) => i.category === filter);
 
   return (
@@ -138,7 +172,14 @@ export default function Closet({ items, onChange, looks, onLooksChange, myPhoto,
                     </div>
                     <button className="ghost small" onClick={() => onChange(items.filter((x) => x.id !== it.id))} aria-label="삭제">✕</button>
                   </div>
-                  <button className="primary small-cta" onClick={() => fit(it)}>👕 입어보기</button>
+                  <div className="card-actions">
+                    <button className="primary small-cta" onClick={() => fit(it)}>👕 사진</button>
+                    <button className="primary small-cta three" onClick={() => {
+                      if (!tryOnReady(tryCfg)) { onOpenSettings(); return; }
+                      if (!bodyScan) { alert('3D 로 입어보려면 먼저 \'내 정보 → 전신 스캔\'을 해 주세요.'); return; }
+                      setPlan3d([it.id]);
+                    }}>🧊 3D</button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -182,6 +223,38 @@ export default function Closet({ items, onChange, looks, onLooksChange, myPhoto,
             setBusy(null);
             setDraft({ source: img, message: '옷 사진', pieces: [{ image: cut, keep: true, category: 'top', name: '' }] });
           }} />
+      )}
+
+      {plan3d && (
+        <div className="modal">
+          <div className="modal-head">
+            <button className="ghost" onClick={() => setPlan3d(null)}>✕</button>
+            <strong>3D 로 입어보기</strong>
+            <span />
+          </div>
+          <div className="modal-body">
+            <p className="muted small">
+              전신 스캔의 {Math.min(VIEWS_3D, bodyScan?.frames.length ?? 0)}개 방향 사진에 옷을 입힌 뒤, Brush 로 학습하면 옷 입은 실사 3D 가 돼요.
+              같이 입을 옷을 더 고를 수 있어요.
+            </p>
+            <div className="grid mini">
+              {items.filter((i) => CAT_TO_TRYON[i.category]).map((i) => {
+                const on = plan3d.includes(i.id);
+                return (
+                  <button key={i.id} className={`card mini-card ${on ? 'picked' : ''}`} onClick={() => setPlan3d(on ? plan3d.filter((x) => x !== i.id) : [...plan3d, i.id])}>
+                    <div className="card-img checker"><img src={i.image} alt={i.name} /></div>
+                    <span className="small">{on ? '✓ ' : ''}{i.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="status analyzing">
+              가상 피팅 AI 호출 {Math.min(VIEWS_3D, bodyScan?.frames.length ?? 0) * plan3d.length}회 · 방향당 약 15초
+              {tryCfg.provider === 'fashn' ? ' · FASHN 사용량 과금' : ' · 내 서버'}
+            </p>
+            <button className="primary" disabled={!plan3d.length} onClick={() => run3d(plan3d)}>시작</button>
+          </div>
+        </div>
       )}
 
       {busy && <div className="modal processing"><div className="spinner" /><p>{busy}</p></div>}

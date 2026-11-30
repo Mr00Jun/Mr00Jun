@@ -242,3 +242,7 @@ code { background: var(--surface2); padding: 1px 5px; border-radius: 4px; font-s
 .fit-wait { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 60px 0; }
 .grid.mini { grid-template-columns: repeat(3, 1fr); }
 .mini-card { display: flex; flex-direction: column; gap: 4px; padding-bottom: 6px; color: var(--text); }
+.card-actions { display: flex; gap: 6px; padding: 0 10px 10px; }
+.card-actions .small-cta { margin: 0; width: auto; flex: 1; }
+.small-cta.three { background: #7ee2a0; }
+.mini-card.picked { outline: 2px solid var(--accent); }

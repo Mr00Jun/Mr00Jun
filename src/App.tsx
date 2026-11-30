@@ -434,6 +434,7 @@ export default function App() {
         {tab === 'closet' && (
           <Closet items={closet} onChange={setCloset} looks={looks} onLooksChange={setLooks}
             myPhoto={myPhoto ?? defaultMyPhoto} onMyPhoto={setMyPhoto} tryCfg={tryCfg}
+            bodyScan={bodyScan}
             onOpenSettings={() => { setTab('me'); setTimeout(() => document.getElementById('tryon-settings')?.scrollIntoView({ behavior: 'smooth' }), 100); }} />
         )}
 
