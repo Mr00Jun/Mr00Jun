@@ -11,6 +11,7 @@ import {
 } from './lib/splatJob';
 import { cropBodyPly, cropSplatPly } from './lib/splatImport';
 import type { TryOnConfig } from './lib/tryon';
+import { inAppTrainingProblem, trainInApp, type TrainProgress } from './lib/brushTrainer';
 import BodyScan, { type BodyFrame } from './components/BodyScan';
 import { bodyCropMeta, buildBodyDataset, processBodyScan, type BodyScanData } from './lib/bodyScan';
 
@@ -58,6 +59,8 @@ export default function App() {
   const [bodySplat, setBodySplat] = useState<ArrayBuffer | null>(null);
   const [bodyMsg, setBodyMsg] = useState<string | null>(null);
   const [looks, setLooks] = useState<Look[]>([]);
+  const [training, setTraining] = useState<{ title: string; p?: TrainProgress; error?: string; done?: boolean } | null>(null);
+  const cancelTrain = useRef(false);
   const [myPhoto, setMyPhoto] = useState<string | null>(null);
   const [tryCfg, setTryCfg] = useState<TryOnConfig>({ provider: 'fashn', fashnKey: '', serverUrl: '', serverKey: '' });
   const serverReady = !!(server.url && server.key && server.consent);
@@ -114,6 +117,45 @@ export default function App() {
     }
     return photos.body.front ?? null;
   })();
+
+  /**
+   * 앱 안에서 바로 실사 3D 학습 → 결과 적용. 이 휴대폰에서 불가능하면 false (→ zip 내보내기로 대체)
+   */
+  const runInApp = async (title: string, makeZip: () => Promise<Uint8Array>, iters: number, apply: (ply: ArrayBuffer) => string): Promise<boolean> => {
+    const problem = await inAppTrainingProblem();
+    if (problem) { alert(`${problem}\n\n대신 학습 데이터를 내보내 Brush 앱으로 학습할 수 있어요.`); return false; }
+    cancelTrain.current = false;
+    setTraining({ title: `${title} · 학습 데이터 준비 중` });
+    try {
+      const zip = await makeZip();
+      setTraining({ title, p: { step: 0, total: iters, elapsedMs: 0 } });
+      const ply = await trainInApp(zip, { iters, isCancelled: () => cancelTrain.current, onProgress: (p) => setTraining({ title, p }) });
+      const msg = apply(ply);
+      setTraining({ title: msg, done: true });
+      setShowSplat(true);
+      setTimeout(() => { setTraining(null); setTab('avatar'); }, 1500);
+    } catch (e) {
+      setTraining({ title, error: (e as Error).message });
+    }
+    return true;
+  };
+
+  const trainFaceInApp = () => photos.scan && photos.frontLandmarks && runInApp('얼굴 실사 만들기',
+    () => buildDataset(photos.scan!, photos.frontLandmarks!, photos.face.front!), 3000,
+    (ply) => {
+      const r = cropSplatPly(ply, datasetMeta(photos.frontLandmarks!));
+      setSplatHead(r.bytes);
+      return `✓ 얼굴 실사 완료 (${r.kept.toLocaleString()}개 점)`;
+    });
+
+  const applyBodyPly = (ply: ArrayBuffer, label: string) => {
+    const r = cropBodyPly(ply, bodyCropMeta(bodyScan!, !!splatHead));
+    setBodySplat(r.bytes);
+    return `✓ ${label} 완료 (${r.kept.toLocaleString()}개 점)`;
+  };
+
+  const trainBodyInApp = () => bodyScan && runInApp('전신 실사 만들기', () => buildBodyDataset(bodyScan), 4000,
+    (ply) => applyBodyPly(ply, '전신 실사'));
 
   const onBodyScanDone = async (frames: BodyFrame[]) => {
     setBodyScanning(false);
@@ -274,6 +316,35 @@ export default function App() {
   const overlays = (
     <>
       {scanning && <VideoScan dense={serverReady} onDone={onScanDone} onClose={() => setScanning(false)} />}
+      {training && (
+        <div className="modal processing">
+          {training.error ? (
+            <>
+              <p className="status error">{training.title} 실패: {training.error}</p>
+              <button className="ghost" onClick={() => setTraining(null)}>닫기</button>
+            </>
+          ) : training.done ? (
+            <p className="status ok">{training.title}</p>
+          ) : (
+            <>
+              <div className="spinner" />
+              <p><b>{training.title}</b></p>
+              {training.p && (
+                <>
+                  <div className="train-bar"><i style={{ width: `${Math.min(100, (training.p.step / training.p.total) * 100)}%` }} /></div>
+                  <p className="muted small">
+                    {training.p.step.toLocaleString()} / {training.p.total.toLocaleString()} 단계
+                    {training.p.step > 50 && ` · 약 ${Math.max(1, Math.round(((training.p.elapsedMs / training.p.step) * (training.p.total - training.p.step)) / 60000))}분 남음`}
+                    {training.p.psnr && ` · 선명도 ${training.p.psnr.toFixed(1)}dB`}
+                  </p>
+                </>
+              )}
+              <p className="muted small">휴대폰 GPU 로 학습 중이에요. 화면을 켜 두고 충전기를 꽂아 주세요.</p>
+              <button className="ghost" onClick={() => { cancelTrain.current = true; }}>취소</button>
+            </>
+          )}
+        </div>
+      )}
       {bodyScanning && <BodyScan onDone={onBodyScanDone} onClose={() => setBodyScanning(false)} />}
       {processing && (
         <div className="modal processing">
@@ -435,6 +506,7 @@ export default function App() {
           <Closet items={closet} onChange={setCloset} looks={looks} onLooksChange={setLooks}
             myPhoto={myPhoto ?? defaultMyPhoto} onMyPhoto={setMyPhoto} tryCfg={tryCfg}
             bodyScan={bodyScan}
+            onDressedDataset={(zip, label) => runInApp(`${label} 입은 실사 3D`, async () => zip, 4000, (ply) => applyBodyPly(ply, `${label} 입은 실사 3D`))}
             onOpenSettings={() => { setTab('me'); setTimeout(() => document.getElementById('tryon-settings')?.scrollIntoView({ behavior: 'smooth' }), 100); }} />
         )}
 
@@ -483,7 +555,8 @@ export default function App() {
               <ol>
                 <li><b>얼굴</b>: 위의 '영상으로 얼굴 스캔' → 아래 <b>얼굴 학습 데이터 내보내기</b></li>
                 <li><b>몸</b>: 아래 <b>전신 스캔</b> → <b>전신 학습 데이터 내보내기</b></li>
-                <li><a href={BRUSH_APK_URL} target="_blank" rel="noreferrer">Brush 앱(APK) 받기</a> → 설치 (처음 한 번, '출처를 알 수 없는 앱' 허용)</li>
+                <li>각 칸의 <b>✨ 앱에서 바로 만들기</b> → 휴대폰 GPU 로 학습 → 자동 적용 (안 되면 아래 방법)</li>
+                <li>대안: <a href={BRUSH_APK_URL} target="_blank" rel="noreferrer">Brush 앱(APK) 받기</a> → 설치 (처음 한 번, '출처를 알 수 없는 앱' 허용)</li>
                 <li>Brush 에서 내보낸 zip 열기 → 학습 (휴대폰 GPU 로 10~30분, 충전기 연결 권장) → <b>Export</b> 로 .ply 저장</li>
                 <li>여기서 <b>실사 파일 불러오기</b> → 아바타가 실사로 바뀜 (얼굴은 몸 위에 자동 정렬)</li>
               </ol>
@@ -496,6 +569,7 @@ export default function App() {
                 혼자라면 휴대폰을 세워두고 제자리에서 천천히 돌아도 돼요.
               </p>
               <button className="primary" onClick={() => setBodyScanning(true)}>🧍 {bodyScan ? '전신 다시 스캔' : '전신 스캔'}</button>
+              {bodyScan && <button className="primary train-btn" onClick={() => trainBodyInApp()}>✨ 앱에서 바로 전신 실사 만들기</button>}
               <div className="row-btns">
                 <button className="ghost" disabled={!bodyScan} onClick={async () => {
                   setProcessing('전신 학습 데이터 만드는 중…');
@@ -552,8 +626,10 @@ export default function App() {
               </div>
               {serverMsg && <p className="muted small">{serverMsg}</p>}
             </div>
-            <h2>얼굴 실사 <span className="muted small">Brush 학습 데이터</span></h2>
+            <h2>얼굴 실사 <span className="muted small">앱에서 바로 학습</span></h2>
             <div className="more more-body server-box">
+              <button className="primary train-btn" disabled={!photos.scan || !photos.frontLandmarks} onClick={() => trainFaceInApp()}>✨ 앱에서 바로 얼굴 실사 만들기</button>
+              <p className="muted small">안 되는 휴대폰이면 아래 '내보내기'로 Brush 앱에서 학습하세요.</p>
               <p className="muted small">
                 영상 스캔 데이터를 내보내 <b>Brush</b>(안드로이드·PC 에서 돌아가는 무료 3D 가우시안 학습기)로 학습한 뒤,
                 결과 .ply 를 불러오면 실사 머리로 붙여요. 카메라 위치가 들어 있어 위치가 자동으로 맞아요.

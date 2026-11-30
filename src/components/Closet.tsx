@@ -18,6 +18,8 @@ interface Props {
   onOpenSettings: () => void;
   /** 전신 스캔 (3D 로 입어보기에 사용) */
   bodyScan: BodyScanData | null;
+  /** 옷 입힌 학습 데이터 → 앱 안에서 학습/적용. 불가능하면 false (→ zip 저장) */
+  onDressedDataset?: (zip: Uint8Array, label: string) => Promise<boolean>;
 }
 
 interface DraftPiece { image: string; name: string; category: ClothCategory; keep: boolean }
@@ -28,7 +30,7 @@ const uid = () => crypto.randomUUID?.() ?? String(Date.now() + Math.random());
 
 const VIEWS_3D = 12;
 
-export default function Closet({ items, onChange, looks, onLooksChange, myPhoto, onMyPhoto, tryCfg, onOpenSettings, bodyScan }: Props) {
+export default function Closet({ items, onChange, looks, onLooksChange, myPhoto, onMyPhoto, tryCfg, onOpenSettings, bodyScan, onDressedDataset }: Props) {
   const [view, setView] = useState<'clothes' | 'looks'>('clothes');
   const [filter, setFilter] = useState<ClothCategory | 'all'>('all');
   const [busy, setBusy] = useState<string | null>(null);
@@ -109,6 +111,9 @@ export default function Closet({ items, onChange, looks, onLooksChange, myPhoto,
       }, VIEWS_3D, (m) => setBusy(m));
       setBusy('학습 데이터 만드는 중…');
       const zip = await buildBodyDataset(r.scan);
+      setBusy(null);
+      const label = garments.map((g) => g.name).join(' + ');
+      if (onDressedDataset && await onDressedDataset(zip, label)) return;
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([zip as BlobPart], { type: 'application/zip' }));
       a.download = `fitme-dressed-${garments.map((g) => g.name).join('-')}.zip`;

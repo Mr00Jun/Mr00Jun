@@ -246,3 +246,6 @@ code { background: var(--surface2); padding: 1px 5px; border-radius: 4px; font-s
 .card-actions .small-cta { margin: 0; width: auto; flex: 1; }
 .small-cta.three { background: #7ee2a0; }
 .mini-card.picked { outline: 2px solid var(--accent); }
+.train-btn { background: linear-gradient(90deg, #c9a7ff, #7ee2a0); }
+.train-bar { width: 80%; height: 8px; border-radius: 8px; background: var(--surface2); overflow: hidden; }
+.train-bar i { display: block; height: 100%; background: linear-gradient(90deg, #c9a7ff, #7ee2a0); transition: width .3s; }
