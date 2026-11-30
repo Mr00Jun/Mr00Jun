@@ -24,6 +24,16 @@ jobs:
           ref: ${{ env.BRUSH_REF }}
           path: brush
 
+      - uses: actions/checkout@v4
+        with:
+          path: fitme
+          sparse-checkout: brush-patches
+
+      - name: Apply FitMe patches (jni 0.22 Android fix)
+        run: |
+          cp fitme/brush-patches/rrfd-android.rs brush/crates/rrfd/src/android.rs
+          cp fitme/brush-patches/brush-app-android.rs brush/apps/brush-app/src/android.rs
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
