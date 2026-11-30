@@ -7,6 +7,9 @@ import { CLOTH_CATEGORIES, type ClothCategory, type ClothItem, type Look } from 
 import { buildBodyDataset, dressBodyScan, type BodyScanData } from '../lib/bodyScan';
 
 interface Props {
+  /** clothes = 옷장, looks = 입어본 결과 모음 */
+  mode: 'clothes' | 'looks';
+  onShowLooks: () => void;
   items: ClothItem[];
   onChange: (items: ClothItem[]) => void;
   looks: Look[];
@@ -30,8 +33,10 @@ const uid = () => crypto.randomUUID?.() ?? String(Date.now() + Math.random());
 
 const VIEWS_3D = 12;
 
-export default function Closet({ items, onChange, looks, onLooksChange, myPhoto, onMyPhoto, tryCfg, onOpenSettings, bodyScan, onDressedDataset }: Props) {
-  const [view, setView] = useState<'clothes' | 'looks'>('clothes');
+export default function Closet({ mode, onShowLooks, items, onChange, looks, onLooksChange, myPhoto, onMyPhoto, tryCfg, onOpenSettings, bodyScan, onDressedDataset }: Props) {
+  const view = mode;
+  const setView = (v: 'clothes' | 'looks') => { if (v === 'looks') onShowLooks(); };
+  const [pickFor, setPickFor] = useState<ClothItem | null>(null);
   const [filter, setFilter] = useState<ClothCategory | 'all'>('all');
   const [busy, setBusy] = useState<string | null>(null);
   const [draft, setDraft] = useState<{ source: string; pieces: DraftPiece[]; message: string } | null>(null);
@@ -131,7 +136,7 @@ export default function Closet({ items, onChange, looks, onLooksChange, myPhoto,
   return (
     <div className="closet">
       {/* 내 사진 */}
-      <div className="me-card">
+      {view === 'clothes' && <div className="me-card">
         <button className="me-thumb" onClick={() => meRef.current?.click()}>
           {myPhoto ? <img src={myPhoto} alt="내 사진" /> : <span>＋</span>}
         </button>
@@ -145,12 +150,7 @@ export default function Closet({ items, onChange, looks, onLooksChange, myPhoto,
         <input ref={meRef} type="file" accept="image/*" hidden onChange={async (e) => {
           const f = e.target.files?.[0]; if (f) onMyPhoto(await fileToDataUrl(f)); e.target.value = '';
         }} />
-      </div>
-
-      <div className="seg view-seg">
-        <button className={view === 'clothes' ? 'on' : ''} onClick={() => setView('clothes')}>옷장 {items.length}</button>
-        <button className={view === 'looks' ? 'on' : ''} onClick={() => setView('looks')}>내 룩 {looks.length}</button>
-      </div>
+      </div>}
 
       {view === 'clothes' && (
         <>
@@ -177,14 +177,7 @@ export default function Closet({ items, onChange, looks, onLooksChange, myPhoto,
                     </div>
                     <button className="ghost small" onClick={() => onChange(items.filter((x) => x.id !== it.id))} aria-label="삭제">✕</button>
                   </div>
-                  <div className="card-actions">
-                    <button className="primary small-cta" onClick={() => fit(it)}>👕 사진</button>
-                    <button className="primary small-cta three" onClick={() => {
-                      if (!tryOnReady(tryCfg)) { onOpenSettings(); return; }
-                      if (!bodyScan) { alert('3D 로 입어보려면 먼저 \'내 정보 → 전신 스캔\'을 해 주세요.'); return; }
-                      setPlan3d([it.id]);
-                    }}>🧊 3D</button>
-                  </div>
+                  <button className="primary small-cta" onClick={() => setPickFor(it)}>입어보기</button>
                 </div>
               ))}
             </div>
@@ -210,10 +203,10 @@ export default function Closet({ items, onChange, looks, onLooksChange, myPhoto,
         )
       )}
 
-      <div className="fab-row">
+      {view === 'clothes' && <div className="fab-row">
         <button className="fab" onClick={() => shopRef.current?.click()}>＋ 쇼핑몰 사진으로 추가</button>
         <button className="fab ghost-fab" onClick={() => setCapturing(true)} aria-label="직접 찍기">📷</button>
-      </div>
+      </div>}
       <input ref={shopRef} type="file" accept="image/*" hidden onChange={async (e) => {
         const f = e.target.files?.[0]; if (f) addFromPhoto(await fileToDataUrl(f)); e.target.value = '';
       }} />
@@ -228,6 +221,28 @@ export default function Closet({ items, onChange, looks, onLooksChange, myPhoto,
             setBusy(null);
             setDraft({ source: img, message: '옷 사진', pieces: [{ image: cut, keep: true, category: 'top', name: '' }] });
           }} />
+      )}
+
+      {pickFor && (
+        <div className="sheet-backdrop" onClick={() => setPickFor(null)}>
+          <div className="sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-handle" />
+            <b>{pickFor.name} 입어보기</b>
+            <button className="sheet-opt" onClick={() => { const it = pickFor; setPickFor(null); fit(it); }}>
+              <span className="sheet-ic">📸</span>
+              <span><b>사진으로</b><span className="muted small">내 사진에 입혀요 · 약 15초</span></span>
+            </button>
+            <button className="sheet-opt" onClick={() => {
+              const it = pickFor; setPickFor(null);
+              if (!tryOnReady(tryCfg)) { onOpenSettings(); return; }
+              if (!bodyScan) { alert('3D 로 입어보려면 먼저 아바타 탭에서 전신 스캔을 해 주세요.'); return; }
+              setPlan3d([it.id]);
+            }}>
+              <span className="sheet-ic">🧊</span>
+              <span><b>3D 로</b><span className="muted small">돌려볼 수 있는 실사 3D · 20~40분</span></span>
+            </button>
+          </div>
+        </div>
       )}
 
       {plan3d && (

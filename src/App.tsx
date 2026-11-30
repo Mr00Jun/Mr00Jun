@@ -34,14 +34,13 @@ import {
   type AvatarStyle, type ClothItem, type Look, type Photos, type Profile,
 } from './lib/types';
 
-type Tab = 'avatar' | 'closet' | 'me';
+type Tab = 'avatar' | 'closet' | 'looks' | 'me';
 const SKIN_PRESETS = ['#f6d7c3', '#eac0a2', '#e0b293', '#c99470', '#a8734f', '#7a4e33', '#4f3222'];
 const UNDERWEAR_PRESETS = ['#f2f2f2', '#1d1d20', '#e8c9c0', '#9aa6b8', '#c9a7ff'];
 
 export default function App() {
   const [loaded, setLoaded] = useState(false);
   const [onboarded, setOnboarded] = useState(false);
-  const [step, setStep] = useState(0);
   const [tab, setTab] = useState<Tab>('avatar');
   const [profile, setProfile] = useState<Profile>(DEFAULT_PROFILE);
   const [photos, setPhotos] = useState<Photos>({ face: {}, body: {} });
@@ -384,59 +383,38 @@ export default function App() {
 
   if (!loaded) return <div className="splash">FitMe</div>;
 
-  // ---------- 온보딩 ----------
+  // ---------- 온보딩: 기본 정보만 ----------
   if (!onboarded) {
-    const steps = [
-      {
-        title: '기본 정보',
-        desc: '키와 몸무게, 비슷한 체형만 골라 주세요.',
-        body: <ProfileForm value={profile} onChange={setProfile} />,
-        canNext: true,
-      },
-      {
-        title: '얼굴 촬영',
-        desc: '화면 안내만 따라 하면 돼요.',
-        body: faceSection,
-        canNext: !!photos.face.front && faceStatus !== 'analyzing',
-      },
-      {
-        title: '전신 촬영 (선택)',
-        desc: '전신 사진이 있으면 피부톤을 더 정확하게 잡아요. 건너뛰어도 괜찮아요.',
-        body: <PhotoSlots mode="body" slots={BODY_SLOTS} values={photos.body} onChange={setBody} />,
-        canNext: true,
-      },
-    ];
-    const cur = steps[step];
     return (
       <div className="app onboarding">
-        <div className="progress">{steps.map((_, i) => <i key={i} className={i <= step ? 'on' : ''} />)}</div>
-        <h1>{cur.title}</h1>
-        <p className="muted">{cur.desc}</p>
+        <h1>반가워요 👋</h1>
+        <p className="muted">키와 몸무게, 비슷한 체형만 알려 주세요. 나머지는 다음 화면에서 차근차근 안내할게요.</p>
         <div className="onb-preview">
           <Avatar3D profile={profile} photos={photos} style={style} autoRotate />
         </div>
-        {cur.body}
-        {overlays}
+        <ProfileForm value={profile} onChange={setProfile} />
         <div className="onb-nav">
-          {step > 0 && <button className="ghost" onClick={() => setStep(step - 1)}>이전</button>}
-          {step === 1 && !photos.face.front && <span className="muted small">정면 사진은 필수예요</span>}
-          <button className="primary" disabled={!cur.canNext}
-            onClick={() => (step < steps.length - 1 ? setStep(step + 1) : setOnboarded(true))}>
-            {step < steps.length - 1 ? '다음' : (Object.values(photos.body).some(Boolean) ? '아바타 만들기' : '건너뛰고 완성')}
-          </button>
+          <button className="primary" onClick={() => setOnboarded(true)}>시작하기</button>
         </div>
       </div>
     );
   }
 
   // ---------- 메인 ----------
+  const faceDone = !!(photos.scan || photos.frontLandmarks);
+  const bodyDone = !!bodyScan;
+  const realDone = !!splatHead && (!bodyScan || !!bodySplat);
+  const stepsDone = [faceDone, bodyDone, realDone].filter(Boolean).length;
+  const makeReal = async () => {
+    if (faceDone && photos.scan && !splatHead) await trainFaceInApp();
+    if (bodyScan && !bodySplat) await trainBodyInApp();
+  };
+
   return (
     <div className="app">
       <header className="top">
         <strong>FitMe</strong>
-        <span className="muted small">
-          {profile.heightCm}cm · {profile.weightKg}kg
-        </span>
+        <span className="muted small">{profile.heightCm}cm · {profile.weightKg}kg</span>
       </header>
 
       <main>
@@ -450,29 +428,47 @@ export default function App() {
                   <button key={k} className={view === k ? 'on' : ''} onClick={() => { setView(k); viewRef.current?.(k); }}>{l}</button>
                 ))}
               </div>
-              <div className="stage-hint">손가락으로 돌려보기 · 두 손가락으로 확대</div>
               <div className="stage-top">
-                {job && job.status !== 'done' && (
-                  <span className={`chip-status ${job.status}`}>
-                    {job.status === 'error' ? '⚠︎ 실사 머리 실패' : `✨ 실사 머리 ${Math.round(job.progress * 100)}%`}
-                  </span>
-                )}
                 {(splatHead || bodySplat) && (
                   <button className={`chip-status toggle ${showSplat ? 'on' : ''}`} onClick={() => setShowSplat(!showSplat)}>
-                    {showSplat ? '실사 ON' : '실사 OFF'}
+                    {showSplat ? '실사' : '기본'}
                   </button>
                 )}
               </div>
             </div>
-            {job && job.status !== 'done' && (
-              <p className={`status ${job.status === 'error' ? 'error' : 'analyzing'}`}>
-                {job.status === 'error' ? `실사 머리를 만들지 못했어요: ${job.message}` : `실사 머리 만드는 중 · ${job.message} (보통 5~10분, 앱을 닫아도 돼요)`}
-                {job.status === 'error' && photos.scan && (
-                  <button className="link small" style={{ marginLeft: 8 }} onClick={() => startSplatJob(photos)}>다시 시도</button>
-                )}
-              </p>
+
+            {stepsDone < 3 ? (
+              <section className="checklist">
+                <div className="checklist-head">
+                  <b>내 아바타 만들기</b>
+                  <span className="muted small">{stepsDone}/3</span>
+                </div>
+                <div className={`check ${faceDone ? 'done' : 'now'}`}>
+                  <span className="dot">{faceDone ? '✓' : '1'}</span>
+                  <div><b>얼굴 스캔</b><span className="muted small">고개를 천천히 좌우로 · 30초</span></div>
+                  <button className={faceDone ? 'ghost small' : 'primary small'} onClick={() => setScanning(true)}>{faceDone ? '다시' : '시작'}</button>
+                </div>
+                <div className={`check ${bodyDone ? 'done' : faceDone ? 'now' : ''}`}>
+                  <span className="dot">{bodyDone ? '✓' : '2'}</span>
+                  <div><b>전신 스캔</b><span className="muted small">누가 내 주위를 한 바퀴 · 1분</span></div>
+                  <button className={bodyDone ? 'ghost small' : 'primary small'} disabled={!faceDone} onClick={() => setBodyScanning(true)}>{bodyDone ? '다시' : '시작'}</button>
+                </div>
+                <div className={`check ${realDone ? 'done' : faceDone && bodyDone ? 'now' : ''}`}>
+                  <span className="dot">{realDone ? '✓' : '3'}</span>
+                  <div><b>실사로 만들기</b><span className="muted small">휴대폰에서 학습 · 20~40분</span></div>
+                  <button className="primary small" disabled={!faceDone} onClick={() => makeReal()}>시작</button>
+                </div>
+              </section>
+            ) : (
+              <p className="muted small center">드래그해서 돌려보기 · 두 손가락으로 확대</p>
             )}
-            <section className="panel">
+
+            <details className="fold">
+              <summary>내 치수</summary>
+              {metricsCard ?? <p className="muted small">얼굴 스캔을 하면 얼굴 크기를 실측해요.</p>}
+            </details>
+            <details className="fold">
+              <summary>꾸미기 (피부톤 · 속옷)</summary>
               <div className="field">
                 <span>피부톤 {style.skinToneAuto && <em className="badge">사진에서 추출</em>}</span>
                 <div className="swatches">
@@ -480,8 +476,7 @@ export default function App() {
                     <button key={c} className={style.skinTone === c ? 'sw on' : 'sw'} style={{ background: c }}
                       onClick={() => setStyle({ ...style, skinTone: c, skinToneAuto: false })} />
                   ))}
-                  <input type="color" value={style.skinTone}
-                    onChange={(e) => setStyle({ ...style, skinTone: e.target.value, skinToneAuto: false })} />
+                  <input type="color" value={style.skinTone} onChange={(e) => setStyle({ ...style, skinTone: e.target.value, skinToneAuto: false })} />
                   {photos.face.front && !style.skinToneAuto && (
                     <button className="ghost small" onClick={() => setStyle({ ...style, skinToneAuto: true })}>자동</button>
                   )}
@@ -491,22 +486,20 @@ export default function App() {
                 <span>속옷 색상</span>
                 <div className="swatches">
                   {UNDERWEAR_PRESETS.map((c) => (
-                    <button key={c} className={style.underwearColor === c ? 'sw on' : 'sw'} style={{ background: c }}
-                      onClick={() => setStyle({ ...style, underwearColor: c })} />
+                    <button key={c} className={style.underwearColor === c ? 'sw on' : 'sw'} style={{ background: c }} onClick={() => setStyle({ ...style, underwearColor: c })} />
                   ))}
                 </div>
               </div>
-            </section>
+            </details>
           </div>
         )}
 
-        {tab === 'avatar' && metricsCard && <div className="avatar-metrics">{metricsCard}</div>}
-
-        {tab === 'closet' && (
-          <Closet items={closet} onChange={setCloset} looks={looks} onLooksChange={setLooks}
+        {(tab === 'closet' || tab === 'looks') && (
+          <Closet mode={tab === 'looks' ? 'looks' : 'clothes'} items={closet} onChange={setCloset} looks={looks} onLooksChange={setLooks}
             myPhoto={myPhoto ?? defaultMyPhoto} onMyPhoto={setMyPhoto} tryCfg={tryCfg}
             bodyScan={bodyScan}
             onDressedDataset={(zip, label) => runInApp(`${label} 입은 실사 3D`, async () => zip, 4000, (ply) => applyBodyPly(ply, `${label} 입은 실사 3D`))}
+            onShowLooks={() => setTab('looks')}
             onOpenSettings={() => { setTab('me'); setTimeout(() => document.getElementById('tryon-settings')?.scrollIntoView({ behavior: 'smooth' }), 100); }} />
         )}
 
@@ -514,12 +507,8 @@ export default function App() {
           <div className="me-page">
             <h2>신체 정보</h2>
             <ProfileForm value={profile} onChange={setProfile} headEstimateCm={metrics ? metrics.headCircEstMm / 10 : undefined} />
-            <h2>얼굴</h2>
-            {faceSection}
-            {metricsCard}
-            <h2>전신 사진 <span className="muted small">선택</span></h2>
-            <PhotoSlots mode="body" slots={BODY_SLOTS} values={photos.body} onChange={setBody} />
-            <h2 id="tryon-settings">실사 입어보기 <span className="muted small">내 사진에 옷 입히기</span></h2>
+
+            <h2 id="tryon-settings">입어보기 설정</h2>
             <div className="more more-body server-box">
               <p className="muted small">
                 쇼핑몰 옷 사진을 내 전신 사진에 사진처럼 입혀요. 학습된 가상 피팅 AI(FASHN)를 사용해요.
@@ -550,18 +539,17 @@ export default function App() {
               )}
             </div>
 
-            <h2>실사로 만들기 <span className="muted small">휴대폰만으로</span></h2>
-            <div className="more more-body server-box guide-steps">
-              <ol>
-                <li><b>얼굴</b>: 위의 '영상으로 얼굴 스캔' → 아래 <b>얼굴 학습 데이터 내보내기</b></li>
-                <li><b>몸</b>: 아래 <b>전신 스캔</b> → <b>전신 학습 데이터 내보내기</b></li>
-                <li>각 칸의 <b>✨ 앱에서 바로 만들기</b> → 휴대폰 GPU 로 학습 → 자동 적용 (안 되면 아래 방법)</li>
-                <li>대안: <a href={BRUSH_APK_URL} target="_blank" rel="noreferrer">Brush 앱(APK) 받기</a> → 설치 (처음 한 번, '출처를 알 수 없는 앱' 허용)</li>
-                <li>Brush 에서 내보낸 zip 열기 → 학습 (휴대폰 GPU 로 10~30분, 충전기 연결 권장) → <b>Export</b> 로 .ply 저장</li>
-                <li>여기서 <b>실사 파일 불러오기</b> → 아바타가 실사로 바뀜 (얼굴은 몸 위에 자동 정렬)</li>
-              </ol>
-            </div>
 
+            <details className="fold advanced">
+              <summary>고급 설정</summary>
+              <h2>얼굴</h2>
+              {faceSection}
+              <h2>전신 사진 <span className="muted small">선택</span></h2>
+              <PhotoSlots mode="body" slots={BODY_SLOTS} values={photos.body} onChange={setBody} />
+              <p className="muted small">
+                앱 안 학습이 안 되는 휴대폰이면: <a href={BRUSH_APK_URL} target="_blank" rel="noreferrer">Brush 앱(APK)</a> 설치 →
+                아래에서 학습 데이터 내보내기 → Brush 에서 학습·Export → 실사 파일 불러오기
+              </p>
             <h2>전신 <span className="muted small">마네킹 대신 실제 몸</span></h2>
             <div className="more more-body server-box">
               <p className="muted small">
@@ -670,14 +658,15 @@ export default function App() {
                 <p className="muted small">지금 스캔은 각도가 적어요({photos.scan.frames.length}개). 서버 연결 후 다시 스캔하면 더 많은 각도로 찍혀 더 선명해져요.</p>
               )}
             </div>
-            <p className="muted small privacy">사진과 정보는 이 기기 안에만 저장돼요. 실사 머리 서버를 연결한 경우에만, 동의 후 내 서버로 전송돼요.</p>
+            </details>
+            <p className="muted small privacy">사진과 정보는 이 기기 안에만 저장돼요. 입어보기·서버를 쓸 때만, 설정한 곳으로 전송돼요.</p>
           </div>
         )}
       </main>
 
       {overlays}
-      <nav className="tabbar">
-        {([['avatar', '아바타', '🧍'], ['closet', '옷장', '👕'], ['me', '내 정보', '⚙︎']] as const).map(([k, l, i]) => (
+      <nav className="tabbar four">
+        {([['avatar', '아바타', '🧍'], ['closet', '옷장', '👕'], ['looks', '룩', '✨'], ['me', '설정', '⚙︎']] as const).map(([k, l, i]) => (
           <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>
             <span className="ic">{i}</span>{l}
           </button>

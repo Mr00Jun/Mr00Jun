@@ -249,3 +249,28 @@ code { background: var(--surface2); padding: 1px 5px; border-radius: 4px; font-s
 .train-btn { background: linear-gradient(90deg, #c9a7ff, #7ee2a0); }
 .train-bar { width: 80%; height: 8px; border-radius: 8px; background: var(--surface2); overflow: hidden; }
 .train-bar i { display: block; height: 100%; background: linear-gradient(90deg, #c9a7ff, #7ee2a0); transition: width .3s; }
+
+/* simplified UI */
+.tabbar.four { grid-template-columns: repeat(4, 1fr); }
+.checklist { background: var(--surface); border-radius: var(--radius); padding: 14px; margin-top: 12px; display: flex; flex-direction: column; gap: 10px; }
+.checklist-head { display: flex; justify-content: space-between; align-items: center; }
+.check { display: flex; align-items: center; gap: 12px; padding: 10px; border-radius: 12px; background: var(--surface2); opacity: .55; }
+.check.now { opacity: 1; outline: 2px solid var(--accent); }
+.check.done { opacity: .8; }
+.check > div { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.check .dot { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--surface); font-weight: 700; flex: none; }
+.check.done .dot { background: #1f3a2a; color: #9fe3b4; }
+.check.now .dot { background: var(--accent); color: var(--accent-ink); }
+.primary.small { width: auto; padding: 8px 16px; font-size: 14px; }
+details.fold { background: var(--surface); border-radius: var(--radius); padding: 12px 14px; margin-top: 10px; }
+details.fold > summary { cursor: pointer; font-weight: 600; }
+details.fold[open] > summary { margin-bottom: 12px; }
+details.fold .metrics { margin-top: 0; background: none; padding: 0; }
+details.advanced h2 { margin-top: 18px; }
+.sheet-backdrop { position: fixed; inset: 0; background: #0008; z-index: 60; display: flex; align-items: flex-end; justify-content: center; }
+.sheet { width: 100%; max-width: 520px; background: var(--surface); border-radius: 18px 18px 0 0; padding: 10px 16px calc(20px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 10px; animation: up .2s ease-out; }
+@keyframes up { from { transform: translateY(40px); opacity: 0 } to { transform: none; opacity: 1 } }
+.sheet-handle { width: 40px; height: 4px; border-radius: 4px; background: var(--line); align-self: center; margin-bottom: 4px; }
+.sheet-opt { display: flex; align-items: center; gap: 14px; padding: 14px; border-radius: 14px; background: var(--surface2); text-align: left; }
+.sheet-opt > span:last-child { display: flex; flex-direction: column; gap: 2px; }
+.sheet-ic { font-size: 26px; }
