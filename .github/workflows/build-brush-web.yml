@@ -1,0 +1,68 @@
+# 앱 안에서 바로 실사 3D 학습: Brush 웹(WebAssembly + WebGPU) 빌드
+# 결과(brush-web.tar.gz)를 Releases 에 올리고, 배포 워크플로가 public/brush/ 로 받아서 함께 배포
+name: Build Brush (Web)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  BRUSH_REF: d43bd1e6b232c4d85112bdf7ad1c317b3973915e
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ArthurBrussee/brush
+          ref: ${{ env.BRUSH_REF }}
+          path: brush
+      - uses: actions/checkout@v4
+        with:
+          path: fitme
+          sparse-checkout: brush-patches
+      - name: Apply FitMe web patches
+        run: python3 fitme/brush-patches/apply_web.py brush
+      - name: Rust (wasm target) + wasm-pack
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add wasm32-unknown-unknown
+          cargo install wasm-pack --locked
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            brush/target
+          key: brush-web-${{ env.BRUSH_REF }}
+          restore-keys: brush-web-${{ env.BRUSH_REF }}
+      - name: Build brush-js (release)
+        working-directory: brush
+        run: wasm-pack build apps/brush-js --release --target web --out-dir pkg --no-pack
+      - name: Save build cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            brush/target
+          key: brush-web-${{ env.BRUSH_REF }}-${{ github.run_id }}
+      - name: Package
+        run: |
+          ls -la brush/apps/brush-js/pkg
+          tar -czf brush-web.tar.gz -C brush/apps/brush-js/pkg .
+      - name: Publish to Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="brush-web-${BRUSH_REF:0:7}"
+          gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$TAG" brush-web.tar.gz --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Brush 웹 (앱 안 실사 3D 학습)" \
+            --notes "FitMe 앱 안에서 실사 3D 를 학습하기 위한 Brush WebAssembly 빌드. 원본: https://github.com/ArthurBrussee/brush (Apache-2.0, ${BRUSH_REF})"

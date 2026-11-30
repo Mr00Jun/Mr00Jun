@@ -25,6 +25,12 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Brush 웹 학습기 받기 (있으면)
+        run: |
+          mkdir -p public/brush
+          curl -fsSL -o /tmp/brush-web.tar.gz https://github.com/${{ github.repository }}/releases/download/brush-web-d43bd1e/brush-web.tar.gz \
+            && tar -xzf /tmp/brush-web.tar.gz -C public/brush && ls public/brush || echo "brush-web 없음 (건너뜀)"
+
       - run: npm run build
         env:
           # https://<사용자>.github.io/<저장소>/ 경로에서 동작하도록

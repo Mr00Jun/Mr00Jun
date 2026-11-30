@@ -3,3 +3,4 @@ dist
 *.local
 public/mediapipe/wasm
 __pycache__/
+public/brush
