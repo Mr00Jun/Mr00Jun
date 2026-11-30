@@ -52,8 +52,9 @@ export async function trainInApp(
   const t0 = performance.now();
   const training = app.startTrainingFromUrl(url, async (cfg) => ({
     ...cfg,
-    total_train_iters: opts.iters,
-    max_resolution: 960, // 휴대폰 메모리를 고려해 학습 해상도 제한
+    // Brush 설정 이름은 kebab-case
+    'total-train-iters': opts.iters,
+    'max-resolution': 960, // 휴대폰 메모리를 고려해 학습 해상도 제한
   }));
   try {
     const STEP_KIND = mod.BrushMessageKind.TrainStep;
