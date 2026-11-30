@@ -1,0 +1,79 @@
+# 휴대폰에서 실사 3D(가우시안 스플래팅) 학습을 하기 위한 Brush 안드로이드 앱(APK) 빌드
+# Brush: https://github.com/ArthurBrussee/brush (Apache-2.0) — 공식 APK 배포가 없어 여기서 빌드
+# 결과: 이 저장소 Releases 에 brush-android.apk 업로드 → 휴대폰에서 받아 설치
+name: Build Brush (Android)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  BRUSH_REF: d43bd1e6b232c4d85112bdf7ad1c317b3973915e # 2026-11-22 main
+  NDK_VERSION: 25.2.9519653
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ArthurBrussee/brush
+          ref: ${{ env.BRUSH_REF }}
+          path: brush
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Rust (Android target)
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-linux-android
+
+      - name: Android NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;${NDK_VERSION}" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            brush/target
+          key: brush-android-${{ env.BRUSH_REF }}
+
+      - name: cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Build native library (release)
+        working-directory: brush
+        run: cargo ndk -t arm64-v8a -o apps/brush-app/app/src/main/jniLibs/ build --release -p brush-app
+
+      - name: Build APK
+        working-directory: brush/apps/brush-app
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/*.apk "$GITHUB_WORKSPACE/brush-android.apk"
+          ls -la "$GITHUB_WORKSPACE/brush-android.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: brush-android
+          path: brush-android.apk
+
+      - name: Publish to Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="brush-android-${BRUSH_REF:0:7}"
+          gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$TAG" brush-android.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Brush 안드로이드 (실사 3D 학습기)" \
+            --notes "FitMe 영상 스캔 데이터(zip)로 휴대폰에서 실사 머리/전신을 학습하는 앱입니다. 원본: https://github.com/ArthurBrussee/brush (Apache-2.0, ${BRUSH_REF})"
