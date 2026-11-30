@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { buildAvatar, type AvatarParts } from '../avatar/buildAvatar';
+import { blendAnny, loadAnny, phenotypeOf, type AnnyData } from '../avatar/annyBody';
+import { buildAnnyAvatar } from '../avatar/annyAvatar';
 import { buildHead, type HeadResult } from '../avatar/buildHead';
 import { composeHeadTexture } from '../lib/image';
 import { SPLAT_ORIGIN } from '../lib/splatJob';
@@ -58,6 +60,9 @@ export default function Avatar3D({ profile, photos, style, autoRotate, viewRef, 
   const mountRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<Ctx | null>(null);
   const [avatarVersion, setAvatarVersion] = useState(0);
+  const [anny, setAnny] = useState<AnnyData | null>(null);
+  // 실제 사람 체형 모델 (약 4MB, 한 번만 받음). 못 받으면 기존 마네킹으로 표시
+  useEffect(() => { loadAnny().then(setAnny).catch((e) => console.warn('인체 모델 로드 실패', e)); }, []);
 
   // 씬 초기화 (1회)
   useEffect(() => {
@@ -69,6 +74,7 @@ export default function Avatar3D({ profile, photos, style, autoRotate, viewRef, 
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
+    renderer.localClippingEnabled = true; // 실사 얼굴을 붙일 때 몸 모델의 머리 부분을 잘라내기 위해
     mount.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
@@ -158,7 +164,9 @@ export default function Avatar3D({ profile, photos, style, autoRotate, viewRef, 
         if (o instanceof THREE.Mesh) o.geometry.dispose();
       });
     }
-    const avatar = buildAvatar(profile, style.skinTone, style.underwearColor);
+    const avatar = anny
+      ? buildAnnyAvatar(profile, style.skinTone, style.underwearColor, blendAnny(anny, phenotypeOf(profile), profile.heightCm / 100))
+      : buildAvatar(profile, style.skinTone, style.underwearColor);
     ctx.scene.add(avatar.group);
     ctx.avatar = avatar;
     const H = profile.heightCm / 100;
@@ -170,7 +178,7 @@ export default function Avatar3D({ profile, photos, style, autoRotate, viewRef, 
     ctx.H = H;
     ctx.headY = H * 0.93;
     setAvatarVersion((v) => v + 1);
-  }, [profile.heightCm, profile.weightKg, profile.bodyType, profile.gender, JSON.stringify(profile.measure ?? {})]);
+  }, [profile.heightCm, profile.weightKg, profile.bodyType, profile.gender, JSON.stringify(profile.measure ?? {}), anny]);
 
   useEffect(() => {
     if (!viewRef) return;
@@ -187,6 +195,7 @@ export default function Avatar3D({ profile, photos, style, autoRotate, viewRef, 
     a.underwearMaterial.color.set(style.underwearColor);
     let cancelled = false;
     const removeRealHead = () => {
+      a.skinMaterial.clippingPlanes = [];
       if (ctx.realHead) {
         a.group.remove(ctx.realHead.group);
         ctx.realHead.dispose();
@@ -240,6 +249,8 @@ export default function Avatar3D({ profile, photos, style, autoRotate, viewRef, 
         // 정수리가 정확히 키 높이에 오도록 배치하고, 목 길이를 턱까지 맞춤
         const chinY = Math.max(a.neckBaseY + 0.03, a.height - head.height);
         head.group.position.set(0, chinY, 0.004);
+        // 사람 체형 모델은 자체 머리가 있으므로 턱 위를 잘라내고 실사 얼굴 머리를 올림
+        if (a.isAnny) a.skinMaterial.clippingPlanes = [new THREE.Plane(new THREE.Vector3(0, -1, 0), chinY + 0.006)];
         const neckLen = chinY - a.neckBaseY + 0.02;
         a.neck.scale.y = neckLen;
         a.neck.position.y = a.neckBaseY + neckLen / 2;

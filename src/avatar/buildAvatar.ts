@@ -36,12 +36,12 @@ export interface AvatarParts {
   skinMaterial: THREE.MeshStandardMaterial;
   headMaterial: THREE.MeshStandardMaterial;
   underwearMaterial: THREE.MeshStandardMaterial;
+  /** 실제 사람 체형 모델(Anny)로 만든 경우 */
+  isAnny?: boolean;
 }
 
-export function bmiOf(p: Profile) {
-  const m = p.heightCm / 100;
-  return p.weightKg / (m * m);
-}
+import { bmiOf } from './bodyMath';
+export { bmiOf };
 
 // 기본 비율 (키 대비)
 const CROTCH = 0.47; // 가랑이 높이 ≈ 다리 안쪽 길이
