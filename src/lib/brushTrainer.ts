@@ -3,7 +3,7 @@
  * 학습 데이터 zip(메모리) → 학습 → .ply 바이트
  * 빌드 파일은 배포 때 public/brush/ 에 들어감 (.github/workflows/build-brush-web.yml)
  */
-interface BrushMsg { kind(): number; iter(): number | undefined; psnr(): number | undefined; text(): string | undefined; free?(): void }
+interface BrushMsg { readonly kind: number; readonly iter: number | undefined; readonly psnr: number | undefined; free?(): void }
 interface BrushTraining { trainSteps(n: number): Promise<BrushMsg[]>; exportPly(): Promise<Uint8Array>; free(): void }
 interface BrushModule {
   default: (opts?: unknown) => Promise<unknown>;
@@ -64,8 +64,8 @@ export async function trainInApp(
       if (!msgs.length) break;
       let psnr: number | undefined;
       for (const m of msgs) {
-        if (m.kind() === STEP_KIND) step = m.iter() ?? step;
-        psnr = m.psnr() ?? psnr;
+        if (m.kind === STEP_KIND) step = m.iter ?? step;
+        psnr = m.psnr ?? psnr;
         m.free?.();
       }
       opts.onProgress({ step, total: opts.iters, psnr, elapsedMs: performance.now() - t0 });
