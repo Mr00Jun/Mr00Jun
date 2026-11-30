@@ -245,7 +245,7 @@ export async function buildHead(opts: {
   const chinY = Q[LM.chin].y;
   const topY = Q[LM.foreheadTop].y;
   const fh = topY - chinY;
-  const crownY = topY + fh * 0.36;
+  let crownY = topY + fh * 0.36;
   const rx = headWidth / 2;
   const cy = (crownY + chinY) / 2 + fh * 0.02; // 아래로 길게 → 턱 뒤까지 채움
   const ry = crownY - cy;
@@ -296,7 +296,8 @@ export async function buildHead(opts: {
   const cz = cands.length ? cands[Math.floor(cands.length / 2)] : -rz * 0.5;
 
   // 테두리 정점은 두개골 표면에 붙이고, 한 칸 안쪽은 절반만 붙여서 이음새를 자연스럽게
-  for (const [set, w] of [[outer, 1], [ring2, 0.5]] as const) {
+  // (실제 머리 형상이 있으면 타원체에 붙이지 않음 — 얼굴 테두리가 측정된 머리 표면과 이미 맞음)
+  if (!scan?.headMesh) for (const [set, w] of [[outer, 1], [ring2, 0.5]] as const) {
     for (const i of set) {
       const z = skullFrontZ(Q[i].x, Q[i].y, cz);
       if (z !== null) Q[i].z = Q[i].z * (1 - w) + z * w;
@@ -450,17 +451,46 @@ export async function buildHead(opts: {
   const group = new THREE.Group();
   const inner = new THREE.Group();
   inner.add(skull, faceMesh);
+  // 크롭 좌표 → P(x-0.5, 0.5-y, -z) → M(머리 로컬)
+  const cropToLocal = (o: [number, number, number]) => new THREE.Matrix4()
+    .copy(M)
+    .multiply(new THREE.Matrix4().makeRotationX(Math.PI))
+    .multiply(new THREE.Matrix4().makeTranslation(o[0] - 0.5, o[1] - 0.5, o[2]));
+  let realHeadMesh: THREE.Mesh | null = null;
+  if (scan?.headMesh) {
+    // 깊이 AI 로 측정한 실제 머리 형상이 타원체 두개골을 대신함
+    const hm = scan.headMesh;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(Float32Array.from(hm.positions), 3));
+    g.setAttribute('color', new THREE.BufferAttribute(Float32Array.from(hm.colors), 3));
+    g.setIndex(new THREE.BufferAttribute(Uint32Array.from(hm.indices), 1));
+    g.applyMatrix4(cropToLocal([0, 0, 0]));
+    // 얼굴 부분은 랜드마크 얼굴 메시가 더 정확하므로, 머리 메시가 얼굴 앞으로 튀어나오지 않게 뒤로 밀어 넣음
+    const gp = g.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < gp.count; i++) gp.setZ(i, hug(gp.getX(i), gp.getY(i), gp.getZ(i)));
+    g.computeVertexNormals();
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, color: new THREE.Color(0.8, 0.8, 0.8), emissive: new THREE.Color(0, 0, 0) });
+    // 사진 색에 조명이 이미 있으므로 발광을 조금 섞음 (얼굴 메시와 같은 비율)
+    mat.onBeforeCompile = (sh) => {
+      sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance += vColor.rgb * 0.32;');
+    };
+    realHeadMesh = new THREE.Mesh(g, mat);
+    realHeadMesh.castShadow = realHeadMesh.receiveShadow = true;
+    inner.add(realHeadMesh);
+    skull.visible = false;
+    // 실제 정수리 높이
+    g.computeBoundingBox();
+    crownY = Math.max(g.boundingBox!.max.y, chinY + fh * 1.1);
+  }
   if (opts.splat) {
     // 크롭 좌표 → P(x-0.5, 0.5-y, -z) → M(머리 로컬). 회전+균일 스케일이므로 분해해서 적용
     const o = opts.splatOrigin ?? [0, 0, 0];
-    const T = new THREE.Matrix4()
-      .copy(M)
-      .multiply(new THREE.Matrix4().makeRotationX(Math.PI))
-      .multiply(new THREE.Matrix4().makeTranslation(o[0] - 0.5, o[1] - 0.5, o[2]));
+    const T = cropToLocal(o);
     T.decompose(opts.splat.position, opts.splat.quaternion, opts.splat.scale);
     inner.add(opts.splat);
     skull.visible = false;
     faceMesh.visible = false;
+    if (realHeadMesh) realHeadMesh.visible = false;
   }
   inner.position.set(0, -chinY, -(cz + rz * 0.15));
   group.add(inner);
@@ -473,6 +503,7 @@ export async function buildHead(opts: {
     dispose: () => {
       faceGeo.dispose(); faceTex.dispose(); faceMat.dispose();
       skull.geometry.dispose(); skullTex.dispose(); skullMat.dispose();
+      if (realHeadMesh) { realHeadMesh.geometry.dispose(); (realHeadMesh.material as THREE.Material).dispose(); }
     },
   };
 }

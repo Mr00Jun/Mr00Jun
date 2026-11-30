@@ -3,6 +3,8 @@ import type { ImageSegmenter } from '@mediapipe/tasks-vision';
 import { FACE_TRIANGLES } from '../avatar/faceTopology';
 import { LM } from './faceMesh';
 import { reconstruct } from './reconstruct';
+import { fuseHead } from './headFusion';
+import { hexToRgb, sampleHairColor } from './image';
 import type { FaceScan, ScanFrame } from './types';
 
 export interface CapturedFrame {
@@ -159,11 +161,22 @@ export async function processScan(frames: CapturedFrame[], onProgress?: (msg: st
     });
   }
 
+  // 6) 실제 머리 형상: 깊이 AI + 다각도 융합 (실패해도 스캔은 계속 사용)
+  let headMesh: FaceScan['headMesh'];
+  try {
+    const hairAt: [number, number] = [frontLandmarks[10 * 3], frontLandmarks[10 * 3 + 1] - (frontLandmarks[152 * 3 + 1] - frontLandmarks[10 * 3 + 1]) * 0.2];
+    const hairHex = await sampleHairColor(front, hairAt);
+    const hair = hexToRgb(hairHex ?? '#3a2a22') as [number, number, number];
+    headMesh = (await fuseHead(out, frontLandmarks, () => hair, onProgress)) ?? undefined;
+  } catch (e) {
+    console.warn('머리 형상 복원 실패 (기본 머리 사용)', e);
+  }
+
   const faceSize = Math.hypot(
     F.landmarks[LM.chin * 3] - F.landmarks[LM.foreheadTop * 3],
     (F.landmarks[LM.chin * 3 + 1] - F.landmarks[LM.foreheadTop * 3 + 1]) * rF,
   );
   const quality = (rec.error.reduce((s, e) => s + e, 0) / rec.error.length / faceSize) * 100;
 
-  return { front, frontLandmarks, scan: { frames: out, quality, createdAt: Date.now() } };
+  return { front, frontLandmarks, scan: { frames: out, quality, createdAt: Date.now(), headMesh } };
 }

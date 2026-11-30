@@ -206,3 +206,4 @@ code { background: var(--surface2); padding: 1px 5px; border-radius: 4px; font-s
 .metrics-grid b { font-size: 16px; }
 .metrics-grid em { position: absolute; top: 6px; right: 6px; font-style: normal; font-size: 9px; color: var(--accent); }
 .avatar-metrics .metrics { margin-top: 12px; }
+.file-btn { cursor: pointer; display: inline-flex; align-items: center; }

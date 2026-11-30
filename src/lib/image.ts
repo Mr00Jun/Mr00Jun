@@ -256,7 +256,7 @@ export async function composeHeadTexture(
 }
 
 /** 크롭된 얼굴 정면 사진의 이마 위(가이드 타원 상단 안쪽)에서 머리카락 색 추정 */
-async function sampleHairColor(faceSrc: string, at?: [number, number]): Promise<string | null> {
+export async function sampleHairColor(faceSrc: string, at?: [number, number]): Promise<string | null> {
   const img = await loadImage(faceSrc);
   const { c, ctx } = makeCanvas(128, 128);
   ctx.drawImage(img, 0, 0, 128, 128);

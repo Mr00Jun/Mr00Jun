@@ -38,6 +38,8 @@ export interface ScanFrame {
 
 export interface FaceScan {
   frames: ScanFrame[];
+  /** 깊이 AI + 다각도 융합으로 만든 실제 머리 형상 (정면 크롭 좌표) */
+  headMesh?: { positions: Float32Array; colors: Float32Array; indices: Uint32Array; frames: number; backend: string };
   /** 프레임별 재투영 오차(얼굴 크기 대비 %) — 품질 확인용 */
   quality: number;
   createdAt: number;

@@ -133,29 +133,41 @@ export async function buildDataset(scan: FaceScan, landmarks: number[], frontPho
     pts.push({ p: [x - HEAD_C[0], y - HEAD_C[1], z - HEAD_C[2]], c: [fd[j], fd[j + 1], fd[j + 2]] });
   }
   const fh = Math.hypot(landmarks[152 * 3] - landmarks[10 * 3], landmarks[152 * 3 + 1] - landmarks[10 * 3 + 1]);
+  // 깊이 융합으로 만든 실제 머리 표면이 있으면 그 점들(색 포함)로 시작 → 학습이 빠르고 정확해짐
+  const hm = scan.headMesh;
+  if (hm) {
+    const n = hm.positions.length / 3;
+    const step = Math.max(1, Math.floor(n / 20000));
+    for (let i = 0; i < n; i += step) {
+      pts.push({
+        p: [hm.positions[i * 3] - HEAD_C[0], hm.positions[i * 3 + 1] - HEAD_C[1], hm.positions[i * 3 + 2] - HEAD_C[2]],
+        c: [hm.colors[i * 3] * 255, hm.colors[i * 3 + 1] * 255, hm.colors[i * 3 + 2] * 255],
+      });
+    }
+  }
   const R = [fh * 0.55, fh * 0.7, fh * 0.65];
   let seed = 7;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
-  while (pts.length < 6000) {
+  while (pts.length < (hm ? 468 + 2000 : 6000)) {
     const v = [rnd(), rnd(), rnd()];
     if (v[0] ** 2 + v[1] ** 2 + v[2] ** 2 > 1) continue;
     pts.push({ p: [v[0] * R[0], v[1] * R[1] - fh * 0.1, v[2] * R[2]], c: [128, 110, 100] });
   }
   files['points.ply'] = strToU8(plyAscii(pts));
 
-  const chinY = landmarks[152 * 3 + 1];
-  files['meta.json'] = strToU8(JSON.stringify({
-    center: [0, -fh * 0.1, 0],
-    radius: fh * 1.0,
-    chinY: chinY - HEAD_C[1],
-    neckMargin: fh * 0.12,
-  }));
+  files['meta.json'] = strToU8(JSON.stringify(datasetMeta(landmarks)));
   files['transforms.json'] = strToU8(JSON.stringify({
     camera_model: 'OPENCV',
     frames,
     ply_file_path: 'points.ply',
   }));
   return zipSync(files, { level: 0 });
+}
+
+/** 머리만 남기기 위한 범위 (데이터셋 좌표 = 크롭 좌표 - HEAD_C) */
+export function datasetMeta(landmarks: number[]) {
+  const fh = Math.hypot(landmarks[152 * 3] - landmarks[10 * 3], landmarks[152 * 3 + 1] - landmarks[10 * 3 + 1]);
+  return { center: [0, -fh * 0.1, 0], radius: fh * 1.0, chinY: landmarks[152 * 3 + 1] - HEAD_C[1], neckMargin: fh * 0.12 };
 }
 
 /** 서버 결과(head.ply)는 '정면 크롭 좌표 - HEAD_C' 기준 → 앱에서 HEAD_C 를 더해 배치 */

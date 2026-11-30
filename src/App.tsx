@@ -7,8 +7,9 @@ import VideoScan from './components/VideoScan';
 import { processScan, type CapturedFrame } from './lib/faceScan';
 import {
   buildDataset, checkServer, deleteJob, fetchHead, pollJob, submitJob,
-  type ServerConfig, type SplatJobState,
+  datasetMeta, type ServerConfig, type SplatJobState,
 } from './lib/splatJob';
+import { cropSplatPly } from './lib/splatImport';
 import { dbGet, dbSet } from './lib/db';
 import { extractSkinTone } from './lib/image';
 import { detectFaceLandmarks, LM } from './lib/faceMesh';
@@ -413,6 +414,45 @@ export default function App() {
                 )}
               </div>
               {serverMsg && <p className="muted small">{serverMsg}</p>}
+            </div>
+            <h2>실사 머리 <span className="muted small">서버 없이 (휴대폰/PC 학습기)</span></h2>
+            <div className="more more-body server-box">
+              <p className="muted small">
+                영상 스캔 데이터를 내보내 <b>Brush</b>(안드로이드·PC 에서 돌아가는 무료 3D 가우시안 학습기)로 학습한 뒤,
+                결과 .ply 를 불러오면 실사 머리로 붙여요. 카메라 위치가 들어 있어 위치가 자동으로 맞아요.
+              </p>
+              <div className="row-btns">
+                <button className="ghost" disabled={!photos.scan || !photos.frontLandmarks} onClick={async () => {
+                  setProcessing('학습 데이터 만드는 중…');
+                  try {
+                    const zip = await buildDataset(photos.scan!, photos.frontLandmarks!, photos.face.front!);
+                    const a = document.createElement('a');
+                    a.href = URL.createObjectURL(new Blob([zip as BlobPart], { type: 'application/zip' }));
+                    a.download = 'fitme-head-dataset.zip';
+                    a.click();
+                    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+                  } finally { setProcessing(null); }
+                }}>학습 데이터 내보내기 (.zip)</button>
+                <label className="ghost file-btn">
+                  실사 파일 불러오기 (.ply)
+                  <input type="file" accept=".ply" hidden disabled={!photos.frontLandmarks} onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    if (!f || !photos.frontLandmarks) return;
+                    try {
+                      const r = cropSplatPly(await f.arrayBuffer(), datasetMeta(photos.frontLandmarks));
+                      if (!r.kept) throw new Error('머리 영역에 해당하는 점이 없어요. 이 앱에서 내보낸 데이터로 학습한 파일인지 확인해 주세요.');
+                      setSplatHead(r.bytes);
+                      setShowSplat(true);
+                      setServerMsg(`✓ 실사 머리 적용 (${r.kept.toLocaleString()} / ${r.total.toLocaleString()} 점)`);
+                      setTab('avatar');
+                    } catch (err) {
+                      setServerMsg('✕ ' + (err as Error).message);
+                    }
+                    e.target.value = '';
+                  }} />
+                </label>
+              </div>
+              {!photos.scan && <p className="muted small">먼저 위에서 '영상으로 얼굴 스캔'을 해 주세요.</p>}
               {serverReady && photos.scan && photos.scan.frames.length < 15 && (
                 <p className="muted small">지금 스캔은 각도가 적어요({photos.scan.frames.length}개). 서버 연결 후 다시 스캔하면 더 많은 각도로 찍혀 더 선명해져요.</p>
               )}
