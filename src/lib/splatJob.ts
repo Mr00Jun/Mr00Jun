@@ -10,6 +10,8 @@
 import { zipSync, strToU8 } from 'fflate';
 import { loadImage } from './image';
 import type { FaceScan } from './types';
+import { FACE_TRIANGLES } from '../avatar/faceTopology';
+import { bundleAdjust, similarity, weakToPerspective } from './perspectiveBA';
 
 export interface ServerConfig {
   url: string; // 예) https://xxxx-8000.proxy.runpod.net
@@ -26,7 +28,7 @@ export interface SplatJobState {
 }
 
 const HFOV_DEG = 62; // 휴대폰 전면 카메라 가로 화각 가정 (기기마다 55~75°, 학습 중 보정됨)
-const OUT = 640; // 학습 이미지 한 변
+const OUT = 960; // 학습 이미지 한 변 (앱 안 학습의 최대 해상도와 같게)
 /** 머리 중심(정면 크롭 좌표): 얼굴 면보다 약간 뒤 */
 const HEAD_C: [number, number, number] = [0.5, 0.5, 0.12];
 
@@ -50,23 +52,43 @@ async function toCanvas(src: string) {
  * 학습 데이터셋 zip 만들기
  * 좌표계: 월드 = 정면 크롭 좌표 - HEAD_C (x 오른쪽, y 아래, z 카메라 반대)
  */
+/**
+ * 프레임별 원근 카메라 (월드 = 정면 크롭 좌표 - HEAD_C)
+ * 얼굴 점 위치가 저장된 스캔이면 원근 번들 조정으로 정밀하게, 아니면 약원근 근사
+ */
+export function scanCameras(scan: FaceScan, landmarks: number[]) {
+  const fr0 = scan.frames[0];
+  const f0 = (0.5 * Math.hypot(fr0.w, fr0.h)) / Math.tan((37.5 * Math.PI) / 180); // 대각 화각 75° 가정 (번들 조정이 보정)
+  const init = scan.frames.map((f) => ({ ...weakToPerspective(f.A, f.t, f.w, f.h, f0, HEAD_C), f: f0 }));
+  if (!scan.frames.every((f) => f.lm2d && f.lm2d.length >= 936)) return { cams: init, rms: null as number | null };
+  const X0 = new Float64Array(468 * 3);
+  for (let i = 0; i < 468; i++) for (let d = 0; d < 3; d++) X0[i * 3 + d] = landmarks[i * 3 + d] - HEAD_C[d];
+  const ba = bundleAdjust(
+    scan.frames.map((f, k) => ({ w: f.w, h: f.h, obs: Float64Array.from(f.lm2d!), R: init[k].R, T: init[k].T })),
+    X0, f0, FACE_TRIANGLES,
+  );
+  // 번들 조정 좌표계 → 원래 얼굴 좌표계 (X0 ≈ s·Rg·X + tg) — 카메라: R' = R·Rgᵀ, T' = s·T - R'·tg
+  const g = similarity(ba.X, X0);
+  const cams = ba.frames.map((fr, k) => {
+    const Rn = fr.R.map((row) => [0, 1, 2].map((c) => row[0] * g.R[c][0] + row[1] * g.R[c][1] + row[2] * g.R[c][2])) as typeof fr.R;
+    const T = [0, 1, 2].map((r) => g.s * fr.T[r] - (Rn[r][0] * g.t[0] + Rn[r][1] * g.t[1] + Rn[r][2] * g.t[2])) as [number, number, number];
+    return { R: Rn, T, f: ba.f[k] };
+  });
+  return { cams, rms: ba.rms };
+}
+
 export async function buildDataset(scan: FaceScan, landmarks: number[], frontPhoto: string): Promise<Uint8Array> {
   const files: Record<string, Uint8Array> = {};
   const frames: unknown[] = [];
+  const { cams } = scanCameras(scan, landmarks);
 
   for (let k = 0; k < scan.frames.length; k++) {
     const f = scan.frames[k];
-    const A = f.A, t = f.t;
-    // 머리 중심을 원점으로: t' = t + A·c
-    const tx = t[0] + A[0] * HEAD_C[0] + A[1] * HEAD_C[1] + A[2] * HEAD_C[2];
-    const ty = t[1] + A[3] * HEAD_C[0] + A[4] * HEAD_C[1] + A[5] * HEAD_C[2];
-    const r1 = [A[0], A[1], A[2]], r2 = [A[3], A[4], A[5]];
-    const s = (Math.hypot(...r1) + Math.hypot(...r2)) / 2; // 픽셀/크롭단위
-    const q1 = norm(r1), q2 = norm(r2), q3 = norm(cross(q1, q2));
-    const fpx = f.w / 2 / Math.tan((HFOV_DEG * Math.PI) / 360);
+    const { R: Rw, T, f: fpx } = cams[k];
     const cx = f.w / 2, cy = f.h / 2;
-    const D = fpx / s; // 카메라~머리 거리(크롭 단위)
-    const T = [(tx - cx) / s, (ty - cy) / s, D];
+    // 머리 중심(월드 원점)이 찍힌 픽셀과, 그 깊이에서의 픽셀/단위
+    const tx = (fpx * T[0]) / T[2] + cx, ty = (fpx * T[1]) / T[2] + cy;
+    const s = fpx / T[2];
 
     // 배경을 흰색으로 + 머리 주변 정사각형 크롭
     const img = await toCanvas(f.image);
@@ -103,7 +125,6 @@ export async function buildDataset(scan: FaceScan, landmarks: number[], frontPho
     files[name] = new Uint8Array(await blob.arrayBuffer());
 
     // OpenCV world→cam [R|T] → OpenGL cam→world
-    const Rw = [q1, q2, q3]; // 행 = 카메라 축
     const C = [0, 1, 2].map((j) => -(Rw[0][j] * T[0] + Rw[1][j] * T[1] + Rw[2][j] * T[2])); // -Rᵀ T
     const sc = OUT / size;
     frames.push({

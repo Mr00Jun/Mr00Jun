@@ -158,6 +158,7 @@ export async function processScan(frames: CapturedFrame[], onProgress?: (msg: st
       image: small.toDataURL('image/jpeg', 0.88),
       mask: await personMask(small),
       w: small.width, h: small.height, A, t, yaw: f.yaw,
+      lm2d: Array.from({ length: 468 * 2 }, (_, j) => Math.round((j % 2 ? f.landmarks[(j >> 1) * 3 + 1] * small.height : f.landmarks[(j >> 1) * 3] * small.width) * 10) / 10),
     });
   }
 

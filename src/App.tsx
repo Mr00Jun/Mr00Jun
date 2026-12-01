@@ -270,7 +270,7 @@ export default function App() {
     setScanning(false);
     setProcessing('3D 얼굴 만드는 중…');
     try {
-      const r = await processScan(frames, (m) => setProcessing(m), serverReady ? 1280 : 720);
+      const r = await processScan(frames, (m) => setProcessing(m), 1280); // 실사 학습용: 촘촘한 각도 + 원본 해상도
       const next: Photos = {
         ...photos,
         // 옆/뒤는 다각도 데이터가 직접 채우므로, 스캔 프레임(약 30°)을 옆모습 사진으로 쓰지 않음
@@ -314,7 +314,7 @@ export default function App() {
 
   const overlays = (
     <>
-      {scanning && <VideoScan dense={serverReady} onDone={onScanDone} onClose={() => setScanning(false)} />}
+      {scanning && <VideoScan dense onDone={onScanDone} onClose={() => setScanning(false)} />}
       {training && (
         <div className="modal processing">
           {training.error ? (

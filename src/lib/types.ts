@@ -34,6 +34,8 @@ export interface ScanFrame {
   A: number[]; // 2x3
   t: number[]; // 2
   yaw: number;
+  /** 이 프레임에서 찾은 얼굴 점 468개의 픽셀 위치 [x,y]... (원근 보정 번들 조정용) */
+  lm2d?: number[];
 }
 
 export interface FaceScan {
