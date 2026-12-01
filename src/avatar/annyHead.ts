@@ -10,6 +10,7 @@
 import * as THREE from 'three';
 import { FACE_TRIANGLES } from './faceTopology';
 import { loadViews, sampleViews, type View } from './buildHead';
+import { similarity } from '../lib/perspectiveBA';
 import { hexToRgb, loadImage } from '../lib/image';
 import type { FaceScan } from '../lib/types';
 
@@ -22,6 +23,8 @@ export interface HeadInput {
   mmPerUnit: number; // 홍채 실측
   frontPhoto: string;
   scan?: FaceScan;
+  /** 모델 기본 얼굴 위 얼굴 점 위치: [정점a, b, c, 무게중심 a, b, c] (public/models/anny_face_landmarks.json) */
+  faceLm: (number[] | null)[];
   skinTone: string;
   hairColor: string;
   texSize?: number;
@@ -62,70 +65,46 @@ export async function personalizeHead(inp: HeadInput): Promise<{ positions: Floa
     if (Math.abs(x - eyeMid.x) < 0.006 && y < eyeMid.y - 0.01 && y > eyeMid.y - 0.07 && z > nz) { nz = z; nose = new THREE.Vector3(x, y, z); }
   }
 
-  // ---- 2) 내 얼굴 점 → 모델 좌표 (기울기 보정 + 눈동자·코끝 평균 위치 맞춤) ----
+  // ---- 2) 모델 얼굴의 점 468개 위치 (기본 얼굴에서 찾아 둔 삼각형 + 무게중심) ----
+  const Amodel: (THREE.Vector3 | null)[] = inp.faceLm.slice(0, 468).map((c) => c && new THREE.Vector3(
+    c[3] * pos[c[0] * 3] + c[4] * pos[c[1] * 3] + c[5] * pos[c[2] * 3],
+    c[3] * pos[c[0] * 3 + 1] + c[4] * pos[c[1] * 3 + 1] + c[5] * pos[c[2] * 3 + 1],
+    c[3] * pos[c[0] * 3 + 2] + c[4] * pos[c[1] * 3 + 2] + c[5] * pos[c[2] * 3 + 2],
+  ));
   const P = (i: number) => new THREE.Vector3(lm[i * 3] - 0.5, 0.5 - lm[i * 3 + 1], -lm[i * 3 + 2]).multiplyScalar(k);
-  // 좌우 순서를 'x 가 작은 쪽 → 큰 쪽'으로 통일 (사진의 왼쪽 눈 ↔ 모델의 -x 쪽 눈)
-  const byX = (a: THREE.Vector3, b: THREE.Vector3) => (a.x <= b.x ? [a, b] : [b, a]);
-  const [pL, pR] = byX(P(468), P(473));
-  const [mL, mR] = byX(eyeL, eyeR);
-  const pN = P(1);
-  const roll = Math.atan2(pR.y - pL.y, pR.x - pL.x) - Math.atan2(mR.y - mL.y, mR.x - mL.x);
-  const R = new THREE.Matrix4().makeRotationZ(-roll);
-  // 모델 눈 관절은 안구 중심이라 각막(홍채)보다 약 1cm 뒤
-  const irisFwd = 0.011;
-  const tgt = [mL.clone().setZ(mL.z + irisFwd), mR.clone().setZ(mR.z + irisFwd), nose];
-  const src = [pL, pR, pN].map((v) => v.clone().applyMatrix4(R));
-  const T = new THREE.Vector3();
-  for (let j = 0; j < 3; j++) T.add(tgt[j].clone().sub(src[j]));
-  T.multiplyScalar(1 / 3);
-  const M = new THREE.Matrix4().makeTranslation(T.x, T.y, T.z).multiply(R); // 크롭P(미터) → 모델
+  // 내 얼굴 점 → 모델 얼굴에 가장 잘 겹치도록 유사변환 (크기·회전·위치)
+  const ids = Amodel.map((v, i) => (v ? i : -1)).filter((i) => i >= 0);
+  const src = new Float64Array(ids.length * 3), dst = new Float64Array(ids.length * 3);
+  ids.forEach((i, j) => { const p = P(i); src.set([p.x, p.y, p.z], j * 3); dst.set([Amodel[i]!.x, Amodel[i]!.y, Amodel[i]!.z], j * 3); });
+  const g = similarity(src, dst);
+  const M = new THREE.Matrix4().set(
+    g.s * g.R[0][0], g.s * g.R[0][1], g.s * g.R[0][2], g.t[0],
+    g.s * g.R[1][0], g.s * g.R[1][1], g.s * g.R[1][2], g.t[1],
+    g.s * g.R[2][0], g.s * g.R[2][1], g.s * g.R[2][2], g.t[2],
+    0, 0, 0, 1,
+  ); // 크롭P(미터) → 모델
   const Minv = M.clone().invert();
   const L = Array.from({ length: 468 }, (_, i) => P(i).applyMatrix4(M));
 
-  // ---- 3) 얼굴 깊이 맞춤: 정면에서 본 얼굴 점 표면 깊이 맵 ----
-  let gx0 = Infinity, gx1 = -Infinity, gy0 = Infinity, gy1 = -Infinity;
-  for (const v of L) { gx0 = Math.min(gx0, v.x); gx1 = Math.max(gx1, v.x); gy0 = Math.min(gy0, v.y); gy1 = Math.max(gy1, v.y); }
-  const G = 160, depth = new Float32Array(G * G).fill(-Infinity);
-  const toG = (x: number, y: number) => [((x - gx0) / (gx1 - gx0)) * (G - 1), ((y - gy0) / (gy1 - gy0)) * (G - 1)];
-  for (let t = 0; t < FACE_TRIANGLES.length; t += 3) {
-    const a = L[FACE_TRIANGLES[t]], b = L[FACE_TRIANGLES[t + 1]], c = L[FACE_TRIANGLES[t + 2]];
-    const [ax, ay] = toG(a.x, a.y), [bx, by] = toG(b.x, b.y), [cx, cy] = toG(c.x, c.y);
-    const den = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
-    if (Math.abs(den) < 1e-9) continue;
-    for (let gy = Math.max(0, Math.floor(Math.min(ay, by, cy))); gy <= Math.min(G - 1, Math.ceil(Math.max(ay, by, cy))); gy++)
-      for (let gx = Math.max(0, Math.floor(Math.min(ax, bx, cx))); gx <= Math.min(G - 1, Math.ceil(Math.max(ax, bx, cx))); gx++) {
-        const w1 = ((by - cy) * (gx - cx) + (cx - bx) * (gy - cy)) / den, w2 = ((cy - ay) * (gx - cx) + (ax - cx) * (gy - cy)) / den, w3 = 1 - w1 - w2;
-        if (w1 < -0.01 || w2 < -0.01 || w3 < -0.01) continue;
-        const z = w1 * a.z + w2 * b.z + w3 * c.z, gi = gy * G + gx;
-        if (z > depth[gi]) depth[gi] = z;
-      }
-  }
-  // 얼굴 테두리에서 안쪽으로 10칸에 걸쳐 0→1 (테두리 이음새를 부드럽게)
-  const inside = (i: number) => depth[i] > -Infinity;
-  const dist = new Int16Array(G * G);
-  let frontier: number[] = [];
-  for (let y = 0; y < G; y++) for (let x = 0; x < G; x++) {
-    const i = y * G + x;
-    if (!inside(i)) continue;
-    const edge = x === 0 || y === 0 || x === G - 1 || y === G - 1 || !inside(i - 1) || !inside(i + 1) || !inside(i - G) || !inside(i + G);
-    if (edge) { dist[i] = 1; frontier.push(i); }
-  }
-  for (let d = 2; d <= 12 && frontier.length; d++) {
-    const next: number[] = [];
-    for (const i of frontier) for (const j of [i - 1, i + 1, i - G, i + G]) {
-      if (j >= 0 && j < G * G && inside(j) && !dist[j]) { dist[j] = d; next.push(j); }
-    }
-    frontier = next;
-  }
-  const feather = (i: number) => (dist[i] === 0 ? 1 : Math.min(1, (dist[i] - 1) / 10));
-  const faceFrontZ = eyeMid.z - 0.03;
+  // ---- 3) 얼굴 변형: 모델의 각 얼굴 점을 내 얼굴 점으로, 주변 정점은 부드럽게 따라가게 ----
+  // 가우시안 가중 평균 + 바닥값(eps) → 얼굴에서 멀어질수록(두피·귀) 이동량이 0 으로
+  const sigma = 0.011, inv2s2 = 1 / (2 * sigma * sigma), eps = 0.04;
+  const D = ids.map((i) => L[i].clone().sub(Amodel[i]!));
+  const Ap = ids.map((i) => Amodel[i]!);
+  const near = eyeMid.y - 0.16;
   for (let i = 0; i < n; i++) {
     const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
-    if (z < faceFrontZ || y < gy0 || y > gy1 || x < gx0 || x > gx1) continue;
-    const [fx, fy] = toG(x, y);
-    const gi = Math.round(fy) * G + Math.round(fx);
-    if (!inside(gi)) continue;
-    pos[i * 3 + 2] = z + (depth[gi] - z) * feather(gi);
+    if (y < near || z < eyeMid.z - 0.09) continue;
+    let sw = 0, dx = 0, dy = 0, dz = 0;
+    for (let j = 0; j < Ap.length; j++) {
+      const a = Ap[j], d2 = (x - a.x) ** 2 + (y - a.y) ** 2 + (z - a.z) ** 2;
+      if (d2 > 9 * sigma * sigma * 4) continue;
+      const w = Math.exp(-d2 * inv2s2);
+      sw += w; dx += w * D[j].x; dy += w * D[j].y; dz += w * D[j].z;
+    }
+    if (sw < 1e-6) continue;
+    const f = 1 / (sw + eps);
+    pos[i * 3] += dx * f; pos[i * 3 + 1] += dy * f; pos[i * 3 + 2] += dz * f;
   }
 
   // ---- 4) 텍스처 굽기 (모델 UV) ----

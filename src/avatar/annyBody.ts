@@ -107,3 +107,13 @@ export function blendAnny(d: AnnyData, ph: Phenotype, heightM: number): AnnyBody
   for (const [name, i] of Object.entries(d.meta.joints)) joints[name.replace('joint-', '')] = new THREE.Vector3(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
   return { positions: pos.subarray(0, nb * 3), index: d.index, uv: d.uv, joints };
 }
+
+let faceLmPromise: Promise<(number[] | null)[]> | null = null;
+/** 모델 기본 얼굴 위 MediaPipe 얼굴 점 대응 (scripts 로 한 번 만들어 둔 표) */
+export function loadAnnyFaceLandmarks(): Promise<(number[] | null)[]> {
+  if (!faceLmPromise) {
+    faceLmPromise = fetch(`${import.meta.env.BASE_URL}models/anny_face_landmarks.json`).then((r) => r.json()).then((j) => j.points);
+    faceLmPromise.catch(() => { faceLmPromise = null; });
+  }
+  return faceLmPromise;
+}

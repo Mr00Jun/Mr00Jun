@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { buildAvatar, type AvatarParts } from '../avatar/buildAvatar';
-import { blendAnny, loadAnny, phenotypeOf, type AnnyData } from '../avatar/annyBody';
+import { blendAnny, loadAnny, loadAnnyFaceLandmarks, phenotypeOf, type AnnyData } from '../avatar/annyBody';
 import { buildAnnyAvatar } from '../avatar/annyAvatar';
 import { personalizeHead } from '../avatar/annyHead';
 import { sampleHairColor } from '../lib/image';
@@ -223,7 +223,9 @@ export default function Avatar3D({ profile, photos, style, autoRotate, viewRef, 
       (async () => {
         const hairPoint: [number, number] = [lm[10 * 3], lm[10 * 3 + 1] - (lm[152 * 3 + 1] - lm[10 * 3 + 1]) * 0.2];
         const hairColor = (await sampleHairColor(front, hairPoint)) ?? '#2a211c';
+        const faceLm = await loadAnnyFaceLandmarks();
         const r = await personalizeHead({
+          faceLm,
           positions: a.anny!.base, index: a.anny!.index, uv: a.anny!.uv, joints: a.anny!.joints,
           landmarks: lm, mmPerUnit: metrics?.mmPerUnit ?? 0.35, frontPhoto: front, scan: photos.scan,
           skinTone: style.skinTone, hairColor,
