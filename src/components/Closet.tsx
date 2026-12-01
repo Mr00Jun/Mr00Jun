@@ -270,7 +270,7 @@ export default function Closet({ mode, onShowLooks, items, onChange, looks, onLo
             </div>
             <p className="status analyzing">
               가상 피팅 AI 호출 {Math.min(VIEWS_3D, bodyScan?.frames.length ?? 0) * plan3d.length}회 · 방향당 약 15초
-              {tryCfg.provider === 'fashn' ? ' · FASHN 사용량 과금' : ' · 내 서버'}
+              {' · 내 서버'}
             </p>
             <button className="primary" disabled={!plan3d.length} onClick={() => run3d(plan3d)}>시작</button>
           </div>

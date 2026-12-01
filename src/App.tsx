@@ -61,7 +61,7 @@ export default function App() {
   const [training, setTraining] = useState<{ title: string; p?: TrainProgress; error?: string; done?: boolean } | null>(null);
   const cancelTrain = useRef(false);
   const [myPhoto, setMyPhoto] = useState<string | null>(null);
-  const [tryCfg, setTryCfg] = useState<TryOnConfig>({ provider: 'fashn', fashnKey: '', serverUrl: '', serverKey: '' });
+  const [tryCfg, setTryCfg] = useState<TryOnConfig>({ provider: 'server', serverUrl: '', serverKey: '' });
   const serverReady = !!(server.url && server.key && server.consent);
   const [processing, setProcessing] = useState<string | null>(null);
   const viewRef = useRef<((v: AvatarView) => void) | null>(null);
@@ -81,7 +81,7 @@ export default function App() {
       const [lk, mp, tc] = await Promise.all([dbGet<Look[]>('looks'), dbGet<string>('myPhoto'), dbGet<TryOnConfig>('tryCfg')]);
       if (lk) setLooks(lk);
       if (mp) setMyPhoto(mp);
-      if (tc) setTryCfg(tc);
+      if (tc) setTryCfg({ provider: 'server', serverUrl: tc.serverUrl ?? '', serverKey: tc.serverKey ?? '' }); // 예전 유료(FASHN) 설정은 버림
       if (sv) setServer(sv);
       if (jb) setJob(jb);
       if (sh) setSplatHead(sh);
@@ -511,32 +511,13 @@ export default function App() {
             <h2 id="tryon-settings">입어보기 설정</h2>
             <div className="more more-body server-box">
               <p className="muted small">
-                쇼핑몰 옷 사진을 내 전신 사진에 사진처럼 입혀요. 학습된 가상 피팅 AI(FASHN)를 사용해요.
+                쇼핑몰 옷 사진을 내 전신 사진에 사진처럼 입혀요. 무료 공개 가상 피팅 AI 를 내 서버에서 실행해요.
               </p>
-              <div className="seg">
-                <button className={tryCfg.provider === 'fashn' ? 'on' : ''} onClick={() => setTryCfg({ ...tryCfg, provider: 'fashn' })}>FASHN API</button>
-                <button className={tryCfg.provider === 'server' ? 'on' : ''} onClick={() => setTryCfg({ ...tryCfg, provider: 'server', serverUrl: tryCfg.serverUrl || server.url, serverKey: tryCfg.serverKey || server.key })}>내 GPU 서버</button>
-              </div>
-              {tryCfg.provider === 'fashn' ? (
-                <>
-                  <label className="field">
-                    <span>FASHN API 키</span>
-                    <input type="text" placeholder="fa-..." value={tryCfg.fashnKey} onChange={(e) => setTryCfg({ ...tryCfg, fashnKey: e.target.value.trim() })} />
-                  </label>
-                  <p className="muted small">
-                    fashn.ai 에서 가입 → API 키 발급 (사용량 과금). 키는 이 휴대폰에만 저장돼요.
-                    입어볼 때 내 사진과 옷 사진이 FASHN 으로 전송되고, 결과는 FASHN 서버에 남기지 않도록 요청해요.
-                  </p>
-                </>
-              ) : (
-                <>
                   <label className="field"><span>서버 주소</span>
                     <input type="text" placeholder="https://..." value={tryCfg.serverUrl} onChange={(e) => setTryCfg({ ...tryCfg, serverUrl: e.target.value.trim() })} /></label>
                   <label className="field"><span>접근 키</span>
                     <input type="text" value={tryCfg.serverKey} onChange={(e) => setTryCfg({ ...tryCfg, serverKey: e.target.value.trim() })} /></label>
-                  <p className="muted small">server/ 폴더의 서버에 공개 모델 FASHN VTON v1.5 가 들어 있어요. 사진은 내 서버로만 가고 처리 후 바로 삭제돼요.</p>
-                </>
-              )}
+                  <p className="muted small">무료 공개 모델(FASHN VTON v1.5)을 내 서버에서 실행해요. 사진은 내 서버로만 가고 처리 후 바로 삭제돼요.</p>
             </div>
 
 
