@@ -302,7 +302,10 @@ export function delightPixels(data: Uint8ClampedArray, w: number, h: number, str
   const mean = cnt ? sum / cnt : 128;
   const out = new Uint8ClampedArray(data.length);
   for (let i = 0; i < w * h; i++) {
-    const g = Math.min(2.2, Math.max(0.5, Math.pow(mean / Math.max(8, lb[i * 4]), strength)));
+    // 머리카락·눈썹·눈처럼 원래 어두운 곳은 그대로 (밝히면 회색으로 바래 보임) — 피부의 그림자만 걷어냄
+    const L = lb[i * 4], dark = Math.min(1, Math.max(0, (L - 45) / 70));
+    const g0 = Math.min(1.6, Math.max(0.7, Math.pow(mean / Math.max(8, L), strength)));
+    const g = 1 + (g0 - 1) * dark;
     out[i * 4] = data[i * 4] * g; out[i * 4 + 1] = data[i * 4 + 1] * g; out[i * 4 + 2] = data[i * 4 + 2] * g; out[i * 4 + 3] = data[i * 4 + 3];
   }
   return out;

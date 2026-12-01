@@ -24,7 +24,7 @@ SH_C0 = 0.28209479177387814
 
 def _load_dataset(root: Path, device, max_side: int = 1280):
     tj = json.loads((root / "transforms.json").read_text())
-    imgs, Ks, c2ws = [], [], []
+    imgs, Ks, c2ws, valid = [], [], [], []
     for fr in tj["frames"]:
         p = root / fr["file_path"]
         im = Image.open(p).convert("RGB")
@@ -50,9 +50,17 @@ def _load_dataset(root: Path, device, max_side: int = 1280):
         m[:3, 1:3] *= -1  # OpenGL(y 위, z 뒤) → OpenCV(y 아래, z 앞)
         c2ws.append(m)
         imgs.append(torch.from_numpy((a * 255).astype(np.uint8)).to(device))
+        # 사진이 실제로 있는 영역만 학습 (크롭이 화면 밖으로 나간 부분 제외)
+        vm = torch.ones(H, W, 1, dtype=torch.bool)
+        cv = fr.get("crop_valid")
+        if cv:
+            sx, sy = W / fr.get("w", W0), H / fr.get("h", H0)
+            vm[:] = False
+            vm[max(0, int(math.ceil(cv[1] * sy))):int(cv[3] * sy), max(0, int(math.ceil(cv[0] * sx))):int(cv[2] * sx)] = True
+        valid.append(vm.to(device))
     Ks = torch.tensor(Ks, dtype=torch.float32, device=device)
     c2ws = torch.from_numpy(np.stack(c2ws)).to(device)
-    return imgs, Ks, c2ws
+    return imgs, Ks, c2ws, valid
 
 
 def _load_points(path: Path):
@@ -105,7 +113,7 @@ def train(data: Path, out_ply: Path, iters: int = 5000,
     import os
     dev = torch.device(os.environ.get("GS_DEVICE", "cuda"))
     torch.manual_seed(0)
-    imgs, Ks, c2ws = _load_dataset(data, dev, int(os.environ.get("GS_MAX_SIDE", "1280")))
+    imgs, Ks, c2ws, valid = _load_dataset(data, dev, int(os.environ.get("GS_MAX_SIDE", "1280")))
     C = len(imgs)
     tj = json.loads((data / "transforms.json").read_text())
     xyz, rgb = _load_points(data / tj.get("ply_file_path", "points.ply"))
@@ -166,7 +174,7 @@ def train(data: Path, out_ply: Path, iters: int = 5000,
             sh_degree=deg, backgrounds=bg, packed=False, absgrad=False,
         )
         strategy.step_pre_backward(params, opts, state, step, info)
-        pred = render[..., :3]
+        pred = torch.where(valid[ci][None], render[..., :3], gt)  # 사진 밖은 비교하지 않음
         l1 = (pred - gt).abs().mean()
         ssim = _ssim(pred.permute(0, 3, 1, 2), gt.permute(0, 3, 1, 2))
         loss = 0.8 * l1 + 0.2 * (1 - ssim)

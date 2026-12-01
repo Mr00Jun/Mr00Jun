@@ -40,7 +40,7 @@ export interface TrainProgress { step: number; total: number; psnr?: number; ela
 
 export async function trainInApp(
   zip: Uint8Array,
-  opts: { iters: number; onProgress: (p: TrainProgress) => void; isCancelled: () => boolean },
+  opts: { iters: number; onProgress: (p: TrainProgress) => void; isCancelled: () => boolean; maxRes?: number },
 ): Promise<ArrayBuffer> {
   const mod = await loadBrush();
   const app = new mod.BrushApp();
@@ -54,7 +54,7 @@ export async function trainInApp(
     ...cfg,
     // Brush 설정 이름은 kebab-case
     'total-train-iters': opts.iters,
-    'max-resolution': 960, // 휴대폰 메모리를 고려해 학습 해상도 제한
+    'max-resolution': opts.maxRes ?? 960, // 휴대폰 메모리를 고려해 학습 해상도 제한
   }));
   try {
     const STEP_KIND = mod.BrushMessageKind.TrainStep;

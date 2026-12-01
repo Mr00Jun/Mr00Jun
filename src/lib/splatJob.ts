@@ -115,6 +115,7 @@ export async function buildDataset(scan: FaceScan, landmarks: number[], frontPho
       for (let i = 0; i < td.data.length; i += 4) {
         const a = md.data[i] / 255;
         for (let ch = 0; ch < 3; ch++) td.data[i + ch] = td.data[i + ch] * a + 255 * (1 - a);
+        td.data[i + 3] = 255; // 사진 밖(크롭이 화면을 넘은 곳)도 검정이 아닌 흰색으로 — 학습에서는 crop_valid 로 제외
       }
       ctx.putImageData(td, 0, 0);
     } else {
@@ -132,6 +133,8 @@ export async function buildDataset(scan: FaceScan, landmarks: number[], frontPho
       fl_x: fpx * sc, fl_y: fpx * sc,
       cx: (cx - x0) * sc, cy: (cy - y0) * sc,
       w: OUT, h: OUT,
+      // 원본 사진이 실제로 있는 영역 (얼굴이 화면에 꽉 차면 크롭이 사진 밖으로 나감 → 그 부분은 학습에서 제외)
+      crop_valid: [Math.max(0, -x0 * sc), Math.max(0, -y0 * sc), Math.min(OUT, (f.w - x0) * sc), Math.min(OUT, (f.h - y0) * sc)],
       // 열 = 카메라 x, -y, -z 축(월드 기준), 마지막 열 = 카메라 위치
       transform_matrix: [
         [Rw[0][0], -Rw[1][0], -Rw[2][0], C[0]],
