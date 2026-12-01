@@ -84,7 +84,8 @@ export function buildAnnyAvatar(p: Profile, skin: string, underwear: string, bod
   geo.computeVertexNormals();
   const basePositions = Float32Array.from(pos);
 
-  const skinMaterial = new THREE.MeshStandardMaterial({ color: skin, roughness: 0.6, metalness: 0 });
+  // 피부: 살짝 번지는 빛(시인) + 얇은 유분 반사 → 플라스틱/마네킹 느낌 대신 사람 피부
+  const skinMaterial = new THREE.MeshPhysicalMaterial({ color: skin, roughness: 0.55, metalness: 0, sheen: 0.35, sheenRoughness: 0.6, sheenColor: new THREE.Color(skin).multiplyScalar(0.5), clearcoat: 0.08, clearcoatRoughness: 0.45, specularIntensity: 0.5 });
   const headMaterial = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.65 });
   const underwearMaterial = new THREE.MeshStandardMaterial({ color: underwear, roughness: 0.8 }); // 색 보관용 (피부 셰이더가 사용)
   const group = new THREE.Group();

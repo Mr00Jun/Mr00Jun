@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { FACE_TRIANGLES, FACE_UV } from './faceTopology';
 import { LM } from '../lib/faceMesh';
-import { loadImage } from '../lib/image';
+import { delightPixels, loadImage } from '../lib/image';
 import type { FaceScan } from '../lib/types';
 import { HEAD_TO_FACE } from '../lib/faceMetrics';
 
@@ -80,9 +80,10 @@ async function pixels(src: string) {
   return { data: ctx.getImageData(0, 0, c.width, c.height).data, w: c.width, h: c.height };
 }
 
-export async function loadViews(scan: FaceScan, lm: number[]): Promise<View[]> {
+export async function loadViews(scan: FaceScan, lm: number[], delight = false): Promise<View[]> {
   return Promise.all(scan.frames.map(async (f) => {
     const img = await pixels(f.image);
+    if (delight) img.data.set(delightPixels(img.data, img.w, img.h));
     const mask = f.mask ? await pixels(f.mask) : undefined;
     const a = f.A;
     const cx = a[1] * a[5] - a[2] * a[4], cy = a[2] * a[3] - a[0] * a[5], cz = a[0] * a[4] - a[1] * a[3];

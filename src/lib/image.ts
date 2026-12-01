@@ -276,3 +276,34 @@ export async function sampleHairColor(faceSrc: string, at?: [number, number]): P
   const avg = mid.reduce((s, p) => [s[0] + p[0], s[1] + p[1], s[2] + p[2]], [0, 0, 0]);
   return rgbToHex(avg[0] / mid.length, avg[1] / mid.length, avg[2] / mid.length);
 }
+
+/**
+ * 사진 조명 제거(디라이팅): 큰 범위의 밝기 변화(그림자·조명 방향)는 평평하게, 작은 디테일(눈썹·잡티·주름)은 유지.
+ * 밝기를 크게 흐린 값으로 나눠 '조명'만 걷어냄. 3D 장면의 조명이 다시 입체감을 줌.
+ */
+export function delightPixels(data: Uint8ClampedArray, w: number, h: number, strength = 0.85): Uint8ClampedArray {
+  const lum = document.createElement('canvas');
+  lum.width = w; lum.height = h;
+  const lctx = lum.getContext('2d', { willReadFrequently: true })!;
+  const li = lctx.createImageData(w, h);
+  let sum = 0, cnt = 0;
+  for (let i = 0; i < w * h; i++) {
+    const l = data[i * 4] * 0.299 + data[i * 4 + 1] * 0.587 + data[i * 4 + 2] * 0.114;
+    li.data[i * 4] = li.data[i * 4 + 1] = li.data[i * 4 + 2] = l; li.data[i * 4 + 3] = 255;
+    if (l > 25 && l < 240) { sum += l; cnt++; }
+  }
+  lctx.putImageData(li, 0, 0);
+  const blur = document.createElement('canvas');
+  blur.width = w; blur.height = h;
+  const bctx = blur.getContext('2d', { willReadFrequently: true })!;
+  bctx.filter = `blur(${Math.max(4, Math.round(Math.max(w, h) * 0.035))}px)`;
+  bctx.drawImage(lum, 0, 0);
+  const lb = bctx.getImageData(0, 0, w, h).data;
+  const mean = cnt ? sum / cnt : 128;
+  const out = new Uint8ClampedArray(data.length);
+  for (let i = 0; i < w * h; i++) {
+    const g = Math.min(2.2, Math.max(0.5, Math.pow(mean / Math.max(8, lb[i * 4]), strength)));
+    out[i * 4] = data[i * 4] * g; out[i * 4 + 1] = data[i * 4 + 1] * g; out[i * 4 + 2] = data[i * 4 + 2] * g; out[i * 4 + 3] = data[i * 4 + 3];
+  }
+  return out;
+}

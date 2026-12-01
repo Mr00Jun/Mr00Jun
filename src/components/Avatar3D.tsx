@@ -4,7 +4,8 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { buildAvatar, type AvatarParts } from '../avatar/buildAvatar';
 import { blendAnny, loadAnny, loadAnnyFaceLandmarks, phenotypeOf, type AnnyData } from '../avatar/annyBody';
 import { buildAnnyAvatar } from '../avatar/annyAvatar';
-import { personalizeHead } from '../avatar/annyHead';
+import { personalizeHead, type EyeInfo } from '../avatar/annyHead';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { sampleHairColor } from '../lib/image';
 import { buildHead, type HeadResult } from '../avatar/buildHead';
 import { composeHeadTexture } from '../lib/image';
@@ -83,8 +84,13 @@ export default function Avatar3D({ profile, photos, style, autoRotate, viewRef, 
     const camera = new THREE.PerspectiveCamera(30, 1, 0.05, 50);
     camera.position.set(0, 1.1, 4.2);
 
-    scene.add(new THREE.HemisphereLight('#ffffff', '#5a5060', 1.4));
-    const key = new THREE.DirectionalLight('#fff4ea', 2.2);
+    // 스튜디오 조명: 부드러운 방 반사광(환경광) + 약한 키 라이트 → 피부가 고르게, 눈에 하이라이트
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environmentIntensity = 0.55;
+    pmrem.dispose();
+    scene.add(new THREE.HemisphereLight('#ffffff', '#5a5060', 0.7));
+    const key = new THREE.DirectionalLight('#fff4ea', 1.6);
     key.position.set(1.5, 3, 2.5);
     key.castShadow = true;
     key.shadow.bias = -0.0004;
@@ -205,8 +211,16 @@ export default function Avatar3D({ profile, photos, style, autoRotate, viewRef, 
       }
     };
     // ---- 사람 체형 모델: 원래 머리를 내 얼굴로 (실사 스플랫 머리가 없을 때) ----
+    const removeEyes = () => {
+      const old = a.anny?.mesh.getObjectByName('eyes');
+      if (old) {
+        a.anny!.mesh.remove(old);
+        old.traverse((o) => { if (o instanceof THREE.Mesh) { o.geometry.dispose(); (o.material as THREE.Material).dispose(); } });
+      }
+    };
     const resetAnny = () => {
       if (!a.anny) return;
+      removeEyes();
       const attr = a.anny.mesh.geometry.attributes.position as THREE.BufferAttribute;
       (attr.array as Float32Array).set(a.anny.base);
       attr.needsUpdate = true;
@@ -241,7 +255,13 @@ export default function Avatar3D({ profile, photos, style, autoRotate, viewRef, 
         a.skinMaterial.map?.dispose();
         a.skinMaterial.map = tex;
         a.skinMaterial.color.set('#ffffff');
+        if ('sheenColor' in a.skinMaterial) (a.skinMaterial as THREE.MeshPhysicalMaterial).sheenColor.set(r.skinTone).multiplyScalar(0.5);
         a.skinMaterial.needsUpdate = true;
+        removeEyes();
+        const eyes = new THREE.Group();
+        eyes.name = 'eyes';
+        for (const e of r.eyes) eyes.add(makeEye(e));
+        a.anny!.mesh.add(eyes);
         const eyeY = (a.anny!.joints['l-eye'].y + a.anny!.joints['r-eye'].y) / 2;
         ctx.headY = eyeY - 0.03;
       })().catch((e) => console.warn('얼굴 입히기 실패', e));
@@ -383,4 +403,31 @@ export default function Avatar3D({ profile, photos, style, autoRotate, viewRef, 
   }, [bodySplat, bodyScan, splatHead, photos.frontLandmarks, avatarVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return <div ref={mountRef} className="avatar-canvas" />;
+}
+
+/** 실제 안구: 흰자 · 사진에서 가져온 홍채색 · 동공, 젖은 표면(클리어코트)으로 빛 반사 */
+function makeEye(e: EyeInfo): THREE.Mesh {
+  const geo = new THREE.SphereGeometry(e.radius, 48, 32);
+  geo.rotateX(Math.PI / 2); // 극점을 +z(시선)로
+  const iris = new THREE.Color(e.irisColor), sclera = new THREE.Color('#ece6df'), pupil = new THREE.Color('#0b0806');
+  const limbus = iris.clone().multiplyScalar(0.45);
+  const pos = geo.attributes.position, col = new Float32Array(pos.count * 3);
+  const c = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const z = pos.getZ(i) / e.radius;
+    const ang = Math.acos(Math.min(1, Math.max(-1, z))); // 시선에서 벌어진 각
+    const ri = 0.5, rp = 0.19; // 홍채·동공 각 반지름 (rad)
+    if (ang < rp) c.copy(pupil);
+    else if (ang < ri) {
+      const t = (ang - rp) / (ri - rp);
+      c.copy(iris).lerp(limbus, Math.pow(t, 3)).multiplyScalar(0.8 + 0.4 * Math.sin(Math.atan2(pos.getY(i), pos.getX(i)) * 23) * 0.15 + 0.2 * (1 - t));
+    } else c.copy(limbus).lerp(sclera, Math.min(1, (ang - ri) / 0.12));
+    col.set([c.r, c.g, c.b], i * 3);
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  const mat = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.03 });
+  const m = new THREE.Mesh(geo, mat);
+  m.position.copy(e.center);
+  m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), e.gaze);
+  return m;
 }

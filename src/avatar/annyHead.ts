@@ -11,7 +11,7 @@ import * as THREE from 'three';
 import { FACE_TRIANGLES } from './faceTopology';
 import { loadViews, sampleViews, type View } from './buildHead';
 import { similarity } from '../lib/perspectiveBA';
-import { hexToRgb, loadImage } from '../lib/image';
+import { delightPixels, hexToRgb, loadImage, rgbToHex } from '../lib/image';
 import type { FaceScan } from '../lib/types';
 
 export interface HeadInput {
@@ -32,7 +32,9 @@ export interface HeadInput {
 
 const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
-export async function personalizeHead(inp: HeadInput): Promise<{ positions: Float32Array; texture: HTMLCanvasElement }> {
+export interface EyeInfo { center: THREE.Vector3; gaze: THREE.Vector3; radius: number; irisColor: string }
+
+export async function personalizeHead(inp: HeadInput): Promise<{ positions: Float32Array; texture: HTMLCanvasElement; skinTone: string; eyes: EyeInfo[] }> {
   const { landmarks: lm, joints: J } = inp;
   const pos = Float32Array.from(inp.positions);
   const n = pos.length / 3;
@@ -115,15 +117,32 @@ export async function personalizeHead(inp: HeadInput): Promise<{ positions: Floa
   ctx.fillStyle = inp.skinTone;
   ctx.fillRect(0, 0, S, S);
   const img = ctx.getImageData(0, 0, S, S);
-  const views: View[] | null = inp.scan?.frames.length ? await loadViews(inp.scan, lm) : null;
+  const views: View[] | null = inp.scan?.frames.length ? await loadViews(inp.scan, lm, true) : null;
   const front = await loadImage(inp.frontPhoto);
   const fc = document.createElement('canvas');
   fc.width = front.width; fc.height = front.height;
   const fctx = fc.getContext('2d', { willReadFrequently: true })!;
   fctx.drawImage(front, 0, 0);
-  const fd = fctx.getImageData(0, 0, fc.width, fc.height).data;
+  const fd = delightPixels(fctx.getImageData(0, 0, fc.width, fc.height).data, fc.width, fc.height);
+  // 피부색 맞추기: 조명을 걷어낸 사진의 양 볼·이마 평균 → 사진이 없는 곳(목·몸·옆머리 아래)도 같은 피부색
+  const skinSample = (() => {
+    let r = 0, g2 = 0, b = 0, c = 0;
+    for (const id of [205, 425, 151, 50, 280]) {
+      const cx0 = lm[id * 3] * fc.width, cy0 = lm[id * 3 + 1] * fc.height, rad = fc.width * 0.02;
+      for (let yy = Math.round(cy0 - rad); yy <= cy0 + rad; yy += 2) for (let xx = Math.round(cx0 - rad); xx <= cx0 + rad; xx += 2) {
+        if (xx < 0 || yy < 0 || xx >= fc.width || yy >= fc.height) continue;
+        const i = (yy * fc.width + xx) * 4;
+        r += fd[i]; g2 += fd[i + 1]; b += fd[i + 2]; c++;
+      }
+    }
+    return c ? [r / c, g2 / c, b / c] : null;
+  })();
+  const skinHex = skinSample ? rgbToHex(skinSample[0], skinSample[1], skinSample[2]) : inp.skinTone;
+  ctx.fillStyle = skinHex;
+  ctx.fillRect(0, 0, S, S);
+  img.data.set(ctx.getImageData(0, 0, S, S).data);
   // 텍스처에는 sRGB 값을 그대로 써야 함 (THREE.Color 는 선형 색공간이라 쓰면 어둡고 붉게 나옴)
-  const hair = hexToRgb(inp.hairColor), skin = hexToRgb(inp.skinTone);
+  const hair = hexToRgb(inp.hairColor), skin = hexToRgb(skinHex);
   // 사진 속 '머리' 영역 (배경 제외): 얼굴 점 가로 범위 + 이마 위로 머리카락까지
   const lmMinX = Math.min(...L.map((v) => v.x)), lmMaxX = Math.max(...L.map((v) => v.x));
   const headCx = (lmMinX + lmMaxX) / 2, headRx = (lmMaxX - lmMinX) / 2 * 0.9; // 얼굴 윤곽 안쪽만 (바깥은 사진 배경일 수 있음)
@@ -193,5 +212,42 @@ export async function personalizeHead(inp: HeadInput): Promise<{ positions: Floa
     }
   }
   ctx.putImageData(img, 0, 0);
-  return { positions: pos, texture: tex };
+
+  // ---- 눈: 홍채 중심(사진) 뒤 1cm 에 안구, 시선은 얼굴 정면 ----
+  const fwd = new THREE.Vector3(g.R[0][2], g.R[1][2], g.R[2][2]).normalize(); // 사진 정면(+z)이 모델에서 향하는 방향
+  const irisColor = (id: number) => {
+    // 홍채 테두리 점들의 평균 반지름 안쪽, 동공 제외한 고리에서 어두운 쪽 절반 평균
+    const cx0 = lm[id * 3] * fc.width, cy0 = lm[id * 3 + 1] * fc.height;
+    let rr = 0;
+    for (let q = 1; q <= 4; q++) rr += Math.hypot(lm[(id + q) * 3] * fc.width - cx0, lm[(id + q) * 3 + 1] * fc.height - cy0) / 4;
+    const px: number[][] = [];
+    for (let yy = Math.round(cy0 - rr); yy <= cy0 + rr; yy++) for (let xx = Math.round(cx0 - rr); xx <= cx0 + rr; xx++) {
+      const d = Math.hypot(xx - cx0, yy - cy0);
+      if (d < rr * 0.45 || d > rr * 0.9 || xx < 0 || yy < 0 || xx >= fc.width || yy >= fc.height) continue;
+      const i = (yy * fc.width + xx) * 4;
+      px.push([fd[i], fd[i + 1], fd[i + 2]]);
+    }
+    if (!px.length) return '#4a3526';
+    px.sort((a, b) => a[0] + a[1] + a[2] - (b[0] + b[1] + b[2]));
+    const half = px.slice(0, Math.max(1, Math.floor(px.length / 2)));
+    const m = half.reduce((acc, p) => [acc[0] + p[0], acc[1] + p[1], acc[2] + p[2]], [0, 0, 0]).map((v) => v / half.length);
+    return rgbToHex(m[0], m[1], m[2]);
+  };
+  const eyes: EyeInfo[] = [468, 473].map((id) => {
+    const iris = P(id).applyMatrix4(M);
+    // 변형된 눈꺼풀 표면 깊이(시선 방향)의 평균 → 안구 앞면을 그보다 살짝 뒤에 둬서 튀어나오지 않게
+    let sum = 0, n = 0;
+    const v = new THREE.Vector3();
+    for (let i = 0; i < pos.length / 3; i++) {
+      v.set(pos[i * 3] - iris.x, pos[i * 3 + 1] - iris.y, pos[i * 3 + 2] - iris.z);
+      const along = v.dot(fwd);
+      if (Math.abs(along) > 0.012) continue;
+      if (v.addScaledVector(fwd, -along).length() > 0.007) continue;
+      sum += along; n++;
+    }
+    const surf = n ? sum / n : 0;
+    const radius = 0.0118;
+    return { center: iris.clone().addScaledVector(fwd, surf - 0.0012 - radius), gaze: fwd.clone(), radius, irisColor: irisColor(id) };
+  });
+  return { positions: pos, texture: tex, skinTone: skinHex, eyes };
 }
