@@ -6,7 +6,7 @@ import ProfileForm from './components/ProfileForm';
 import VideoScan from './components/VideoScan';
 import { processScan, type CapturedFrame } from './lib/faceScan';
 import {
-  buildDataset, checkServer, deleteJob, fetchHead, pollJob, submitJob,
+  buildDataset, checkServer, COLAB_URL, deleteJob, fetchHead, pollJob, serverFromHash, submitJob, trainOnServer,
   datasetMeta, type ServerConfig, type SplatJobState,
 } from './lib/splatJob';
 import { cropBodyPly, cropSplatPly } from './lib/splatImport';
@@ -63,6 +63,24 @@ export default function App() {
   const [myPhoto, setMyPhoto] = useState<string | null>(null);
   const [tryCfg, setTryCfg] = useState<TryOnConfig>({ provider: 'server', serverUrl: '', serverKey: '' });
   const serverReady = !!(server.url && server.key && server.consent);
+  const [gpuOnline, setGpuOnline] = useState(false);
+  // 앱이 이미 열린 상태에서 Colab 연결 링크를 눌렀을 때
+  useEffect(() => {
+    const on = () => {
+      const c = serverFromHash();
+      if (c) { setServer(c); setTryCfg({ provider: 'server', serverUrl: c.url, serverKey: c.key }); }
+    };
+    window.addEventListener('hashchange', on);
+    return () => window.removeEventListener('hashchange', on);
+  }, []);
+  useEffect(() => {
+    if (!serverReady) { setGpuOnline(false); return; }
+    let stop = false;
+    const check = () => checkServer(server).then(() => !stop && setGpuOnline(true), () => !stop && setGpuOnline(false));
+    check();
+    const id = setInterval(check, 30000);
+    return () => { stop = true; clearInterval(id); };
+  }, [server.url, server.key, serverReady]); // eslint-disable-line react-hooks/exhaustive-deps
   const [processing, setProcessing] = useState<string | null>(null);
   const viewRef = useRef<((v: AvatarView) => void) | null>(null);
   const [view, setView] = useState<AvatarView>('front');
@@ -82,7 +100,11 @@ export default function App() {
       if (lk) setLooks(lk);
       if (mp) setMyPhoto(mp);
       if (tc) setTryCfg({ provider: 'server', serverUrl: tc.serverUrl ?? '', serverKey: tc.serverKey ?? '' }); // 예전 유료(FASHN) 설정은 버림
-      if (sv) setServer(sv);
+      const fromColab = serverFromHash();
+      if (fromColab) {
+        setServer(fromColab);
+        setTryCfg({ provider: 'server', serverUrl: fromColab.url, serverKey: fromColab.key });
+      } else if (sv) setServer(sv);
       if (jb) setJob(jb);
       if (sh) setSplatHead(sh);
       if (p) setProfile(p);
@@ -121,14 +143,30 @@ export default function App() {
    * 앱 안에서 바로 실사 3D 학습 → 결과 적용. 이 휴대폰에서 불가능하면 false (→ zip 내보내기로 대체)
    */
   const runInApp = async (title: string, makeZip: () => Promise<Uint8Array>, iters: number, apply: (ply: ArrayBuffer) => string): Promise<boolean> => {
-    const problem = await inAppTrainingProblem();
-    if (problem) { alert(`${problem}\n\n대신 학습 데이터를 내보내 Brush 앱으로 학습할 수 있어요.`); return false; }
+    // 무료 GPU(Colab)가 켜져 있으면 거기서 (고품질·빠름), 아니면 휴대폰에서
+    const gpu = serverReady && (await checkServer(server).then(() => true, () => false));
+    setGpuOnline(gpu);
+    if (!gpu) {
+      const problem = await inAppTrainingProblem();
+      if (problem) { alert(`${problem}\n\n아바타 화면의 '무료 GPU 켜기'로 구글 Colab 에서 만들 수 있어요.`); return false; }
+    }
     cancelTrain.current = false;
     setTraining({ title: `${title} · 학습 데이터 준비 중` });
     try {
       const zip = await makeZip();
-      setTraining({ title, p: { step: 0, total: iters, elapsedMs: 0 } });
-      const ply = await trainInApp(zip, { iters, isCancelled: () => cancelTrain.current, onProgress: (p) => setTraining({ title, p }) });
+      const ply = gpu
+        ? await (async () => {
+          const t = `${title} (무료 GPU)`, total = Math.round(iters * 2);
+          setTraining({ title: `${t} · 보내는 중 ${(zip.length / 1e6).toFixed(0)}MB`, p: { step: 0, total, elapsedMs: 0 } });
+          return trainOnServer(server, zip, {
+            iters: total, isCancelled: () => cancelTrain.current,
+            onProgress: (step, tot, elapsedMs) => setTraining({ title: t, p: { step, total: tot, elapsedMs } }),
+          });
+        })()
+        : await (async () => {
+          setTraining({ title, p: { step: 0, total: iters, elapsedMs: 0 } });
+          return trainInApp(zip, { iters, isCancelled: () => cancelTrain.current, onProgress: (p) => setTraining({ title, p }) });
+        })();
       const msg = apply(ply);
       setTraining({ title: msg, done: true });
       setShowSplat(true);
@@ -281,7 +319,6 @@ export default function App() {
       setPhotos(next);
       setStyle((s) => ({ ...s, skinToneAuto: true }));
       setSplatHead(null); // 이전 실사 머리는 새 스캔과 위치가 맞지 않음
-      if (serverReady) startSplatJob(next);
     } catch (e) {
       console.error(e);
       alert('스캔 처리에 실패했어요. 밝은 곳에서 다시 시도해 주세요.');
@@ -301,8 +338,8 @@ export default function App() {
           ? `✓ ${photos.scan.frames.length}개 각도로 만든 3D 얼굴이에요`
           : '고개를 천천히 좌우로 돌리기만 하면 돼요. 여러 각도를 써서 실제 얼굴 모양을 측정해요.'}
       </p>
-      {serverReady && (
-        <p className="muted small scan-note">✨ 실사 머리 서버가 연결되어 있어요. 스캔하면 자동으로 실사 머리를 만들어요.</p>
+      {gpuOnline && (
+        <p className="muted small scan-note">⚡ 무료 GPU 가 연결되어 있어요. '실사로 만들기'가 고품질로 빠르게 돼요.</p>
       )}
       <details className="alt">
         <summary>사진으로 찍기</summary>
@@ -338,7 +375,7 @@ export default function App() {
                   </p>
                 </>
               )}
-              <p className="muted small">휴대폰 GPU 로 학습 중이에요. 화면을 켜 두고 충전기를 꽂아 주세요.</p>
+              <p className="muted small">{training.title.includes('준비 중') ? '학습 데이터를 만드는 중이에요.' : training.title.includes('무료 GPU') ? '구글 무료 GPU 에서 학습 중이에요. Colab 탭과 이 화면을 켜 두세요.' : '휴대폰 GPU 로 학습 중이에요. 화면을 켜 두고 충전기를 꽂아 주세요.'}</p>
               <button className="ghost" onClick={() => { cancelTrain.current = true; }}>취소</button>
             </>
           )}
@@ -405,6 +442,14 @@ export default function App() {
   const bodyDone = !!bodyScan;
   const realDone = !!splatHead && (!bodyScan || !!bodySplat);
   const stepsDone = [faceDone, bodyDone, realDone].filter(Boolean).length;
+  const gpuRow = gpuOnline ? (
+    <p className="gpu-row ok">⚡ 무료 GPU 연결됨 · 실사가 고품질로 빠르게 만들어져요</p>
+  ) : (
+    <div className="gpu-row">
+      <div><b>⚡ 무료 GPU 켜기</b><span className="muted small">구글 Colab 을 열고 '모두 실행' → 마지막에 나오는 링크를 누르면 자동 연결. 진짜 실사급은 이쪽이에요.</span></div>
+      <a className="ghost small btn" href={COLAB_URL} target="_blank" rel="noreferrer">열기</a>
+    </div>
+  );
   const makeReal = async () => {
     if (faceDone && photos.scan && !splatHead) await trainFaceInApp();
     if (bodyScan && !bodySplat) await trainBodyInApp();
@@ -455,12 +500,16 @@ export default function App() {
                 </div>
                 <div className={`check ${realDone ? 'done' : faceDone && bodyDone ? 'now' : ''}`}>
                   <span className="dot">{realDone ? '✓' : '3'}</span>
-                  <div><b>실사로 만들기</b><span className="muted small">휴대폰에서 학습 · 20~40분</span></div>
+                  <div><b>실사로 만들기</b><span className="muted small">{gpuOnline ? '무료 GPU로 학습 · 약 5~10분' : '휴대폰에서 학습 · 20~40분'}</span></div>
                   <button className="primary small" disabled={!faceDone} onClick={() => makeReal()}>시작</button>
                 </div>
+                {gpuRow}
               </section>
             ) : (
-              <p className="muted small center">드래그해서 돌려보기 · 두 손가락으로 확대</p>
+              <>
+                <p className="muted small center">드래그해서 돌려보기 · 두 손가락으로 확대</p>
+                {!gpuOnline && <section className="checklist">{gpuRow}</section>}
+              </>
             )}
 
             <details className="fold">
@@ -590,7 +639,7 @@ export default function App() {
                   try { setServerMsg('✓ ' + (await checkServer(server))); } catch (e) { setServerMsg('✕ ' + (e as Error).message); }
                 }}>연결 확인</button>
                 {serverReady && photos.scan && (
-                  <button className="ghost" onClick={() => { startSplatJob(photos); setTab('avatar'); }}>지금 스캔으로 실사 만들기</button>
+                  <button className="ghost" onClick={() => { trainFaceInApp(); }}>지금 스캔으로 실사 만들기</button>
                 )}
               </div>
               {serverMsg && <p className="muted small">{serverMsg}</p>}

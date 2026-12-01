@@ -20,6 +20,7 @@ import postprocess
 
 MAX_ITERS = int(os.environ.get("MAX_ITERS", "7000"))
 FAKE_TRAIN = os.environ.get("FAKE_TRAIN") == "1"  # GPU 없이 API 흐름만 시험할 때
+TRAINER = os.environ.get("TRAINER", "nerfstudio")  # "gsplat": 가벼운 자체 학습기 (Colab 용)
 
 
 def _safe_extract(zf: zipfile.ZipFile, dest: Path):
@@ -30,7 +31,8 @@ def _safe_extract(zf: zipfile.ZipFile, dest: Path):
     zf.extractall(dest)
 
 
-def run_job(job_dir: Path, report: Callable[[str, float, str], None]) -> Path:
+def run_job(job_dir: Path, report: Callable[[str, float, str], None], raw: bool = False, iters: int = 0) -> Path:
+    """raw=True: 자르지 않은 전체 결과를 앱 좌표 그대로 돌려줌 (앱이 머리/몸을 직접 잘라 씀)"""
     data = job_dir / "data"
     out = job_dir / "out"
     data.mkdir(exist_ok=True)
@@ -46,6 +48,15 @@ def run_job(job_dir: Path, report: Callable[[str, float, str], None]) -> Path:
     export_dir.mkdir(exist_ok=True)
     splat = export_dir / "splat.ply"
     dp_json = None
+
+    if TRAINER == "gsplat" and not FAKE_TRAIN:
+        import gs_train
+        total = iters or MAX_ITERS
+        gs_train.train(data, splat, total, lambda s, t, m: report("running", 0.03 + 0.92 * s / t, m))
+        result = job_dir / "head.ply"
+        shutil.move(str(splat), result)
+        _cleanup(job_dir, data, out, export_dir)
+        return result
 
     if FAKE_TRAIN:
         # 시험용: 초기 점구름을 그대로 가우시안 형식으로 저장
@@ -92,6 +103,12 @@ def run_job(job_dir: Path, report: Callable[[str, float, str], None]) -> Path:
             raise RuntimeError("내보낸 .ply 가 없어요")
         splat = found[0]
 
+    if raw:
+        result = job_dir / "head.ply"
+        shutil.move(str(splat), result)
+        _cleanup(job_dir, data, out, export_dir)
+        return result
+
     report("running", 0.96, "머리 부분만 정리하는 중")
     head = job_dir / "head.ply"
     stats = postprocess.run(
@@ -99,14 +116,18 @@ def run_job(job_dir: Path, report: Callable[[str, float, str], None]) -> Path:
     )
     (job_dir / "stats.json").write_text(json.dumps(stats))
 
+    _cleanup(job_dir, data, out, export_dir)
+    return head
+
+
+def _cleanup(job_dir: Path, data: Path, out: Path, export_dir: Path):
     if os.environ.get("KEEP_INPUTS", "0") != "1":
-        # 개인정보: 학습이 끝나면 원본 사진/중간 결과 삭제 (head.ply 만 남김)
+        # 개인정보: 학습이 끝나면 원본 사진/중간 결과 삭제 (결과 .ply 만 남김)
         for p in [data, out, export_dir, job_dir / "input.zip"]:
             if p.is_dir():
                 shutil.rmtree(p, ignore_errors=True)
             elif p.exists():
                 p.unlink()
-    return head
 
 
 def _fake_splat(points_ply: Path, out: Path):

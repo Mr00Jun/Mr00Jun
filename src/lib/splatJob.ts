@@ -201,6 +201,41 @@ function api(cfg: ServerConfig, path: string, init: RequestInit = {}) {
   });
 }
 
+/** 무료 GPU(구글 Colab) 노트북 — 열고 '모두 실행'하면 앱과 자동 연결 */
+export const COLAB_URL = 'https://colab.research.google.com/github/Mr00Jun/Mr00Jun/blob/ccr-0e678ceb-o63yc8/colab/FitMe_GPU.ipynb';
+
+/** Colab 이 띄워 준 링크(#gpu=주소&key=키)로 들어오면 서버 설정을 꺼냄 */
+export function serverFromHash(): ServerConfig | null {
+  const h = new URLSearchParams(location.hash.replace(/^#/, ''));
+  const url = h.get('gpu'), key = h.get('key');
+  if (!url || !key || !/^(https:\/\/[\w.-]+|http:\/\/(localhost|127\.0\.0\.1))(:\d+)?\/?$/.test(url)) return null;
+  history.replaceState(null, '', location.pathname + location.search);
+  return { url, key, consent: true };
+}
+
+/**
+ * 서버(무료 GPU)에서 학습 → 자르지 않은 결과 .ply (앱 안 학습과 같은 좌표계)
+ */
+export async function trainOnServer(cfg: ServerConfig, zip: Uint8Array, opts: {
+  iters: number; onProgress: (step: number, total: number, elapsedMs: number, message: string) => void; isCancelled: () => boolean;
+}): Promise<ArrayBuffer> {
+  const id = await submitJob(cfg, zip, { raw: true, iters: opts.iters });
+  let t0 = 0, fails = 0;
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 3000));
+    if (opts.isCancelled()) { await deleteJob(cfg, id); throw new Error('취소했어요'); }
+    let st;
+    try { st = await pollJob(cfg, id); fails = 0; } catch (e) { if (++fails > 10) throw e; continue; }
+    if (st.status === 'error') { await deleteJob(cfg, id); throw new Error(st.message || '서버 학습 실패'); }
+    if (st.status === 'done') break;
+    if (st.status === 'running' && !t0) t0 = Date.now();
+    opts.onProgress(Math.round(st.progress * opts.iters), opts.iters, t0 ? Date.now() - t0 : 0, st.message);
+  }
+  const ply = await fetchHead(cfg, id);
+  await deleteJob(cfg, id); // 서버에 남기지 않음
+  return ply;
+}
+
 export async function checkServer(cfg: ServerConfig): Promise<string> {
   const r = await fetch(cfg.url.replace(/\/+$/, '') + '/health');
   if (!r.ok) throw new Error(`서버 응답 ${r.status}`);
@@ -208,9 +243,11 @@ export async function checkServer(cfg: ServerConfig): Promise<string> {
   return j.fake ? '연결됨 (시험 모드: GPU 학습 없이 동작)' : '연결됨';
 }
 
-export async function submitJob(cfg: ServerConfig, zip: Uint8Array): Promise<string> {
+export async function submitJob(cfg: ServerConfig, zip: Uint8Array, opts: { raw?: boolean; iters?: number } = {}): Promise<string> {
   const fd = new FormData();
   fd.append('file', new Blob([zip as BlobPart], { type: 'application/zip' }), 'scan.zip');
+  if (opts.raw) fd.append('raw', '1');
+  if (opts.iters) fd.append('iters', String(opts.iters));
   const r = await api(cfg, '/jobs', { method: 'POST', body: fd });
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `업로드 실패 (${r.status})`);
   return (await r.json()).id;

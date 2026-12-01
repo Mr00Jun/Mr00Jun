@@ -75,7 +75,8 @@ def worker():
         job_id = work.get()
         d = JOBS / job_id
         try:
-            pipeline.run_job(d, lambda s, p, m: write_status(d, s, p, m))
+            opts = json.loads((d / "opts.json").read_text()) if (d / "opts.json").exists() else {}
+            pipeline.run_job(d, lambda s, p, m: write_status(d, s, p, m), raw=bool(opts.get("raw")), iters=int(opts.get("iters", 0)))
             write_status(d, "done", 1.0, "완료")
         except Exception as e:  # noqa: BLE001
             traceback.print_exc()
@@ -89,11 +90,11 @@ threading.Thread(target=worker, daemon=True).start()
 
 @app.get("/health")
 def health():
-    return {"ok": True, "queued": work.qsize(), "fake": pipeline.FAKE_TRAIN}
+    return {"ok": True, "queued": work.qsize(), "fake": pipeline.FAKE_TRAIN, "trainer": pipeline.TRAINER, "tryon": tryon.available()}
 
 
 @app.post("/jobs", dependencies=[Depends(check_key)])
-async def create_job(file: UploadFile = File(...)):
+async def create_job(file: UploadFile = File(...), raw: str = Form("0"), iters: str = Form("0")):
     job_id = secrets.token_hex(12)
     d = JOBS / job_id
     d.mkdir(parents=True)
@@ -104,6 +105,7 @@ async def create_job(file: UploadFile = File(...)):
             if size > MAX_UPLOAD:
                 raise HTTPException(413, "파일이 너무 커요")
             f.write(chunk)
+    (d / "opts.json").write_text(json.dumps({"raw": raw == "1", "iters": max(0, min(30000, int(iters) if iters.isdigit() else 0))}))
     write_status(d, "queued", 0.0, f"대기 중 (앞에 {work.qsize()}개)")
     work.put(job_id)
     return {"id": job_id}

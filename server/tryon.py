@@ -13,6 +13,14 @@ _pipe = None
 _lock = threading.Lock()
 
 
+def available() -> bool:
+    try:
+        import importlib.util
+        return importlib.util.find_spec("fashn_vton") is not None and Path(WEIGHTS).exists()
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _pipeline():
     global _pipe
     with _lock:
