@@ -130,14 +130,15 @@ export default function VideoScan({ onDone, onClose, dense }: Props) {
       <div className="camera-box">
         <input ref={fileRef} type="file" accept="video/*" hidden onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ''; }} />
         {fileMsg && (
-          <div className="scan-intro">
-            <p>{fileMsg}</p>
-            {fileMsg.startsWith('✕') && <button className="ghost" onClick={() => fileRef.current?.click()}>다른 영상 올리기</button>}
+          <div className="scan-intro upload-progress">
+            {!fileMsg.startsWith('✕') && <div className="spinner" />}
+            <p><b>{fileMsg.startsWith('✕') ? '영상을 처리하지 못했어요' : '영상 처리 중이에요'}</b><br />{fileMsg.replace(/^✕ /, '')}</p>
+            {fileMsg.startsWith('✕') && <button className="primary" onClick={() => fileRef.current?.click()}>다른 영상 올리기</button>}
           </div>
         )}
         {error ? <div className="camera-error">{error}<br /><button className="primary" onClick={() => fileRef.current?.click()}>📁 찍어 둔 영상 올리기</button></div> : <video ref={videoRef} playsInline muted className="mirror" />}
         {!error && <div className={`guide-face ${ok ? 'ok' : ''}`} />}
-        {!started && !error && (
+        {!started && !error && !fileMsg && (
           <div className="scan-intro">
             <p>정면을 본 뒤 고개를 천천히<br />왼쪽 → 오른쪽으로 돌려 주세요<br /><span className="muted small">평소 셀카처럼 가까이 찍어도 괜찮아요</span></p>
             <button className="primary" onClick={() => setStarted(true)}>촬영 시작</button>
@@ -154,7 +155,7 @@ export default function VideoScan({ onDone, onClose, dense }: Props) {
         <span className="muted small">오른쪽</span>
       </div>
 
-      <p className={`guide-msg ${ok ? 'ok' : ''}`}>{started ? message : '준비되면 시작을 눌러 주세요'}</p>
+      <p className={`guide-msg ${ok ? 'ok' : ''}`}>{fileMsg ? '화면을 켜 둔 채 잠시 기다려 주세요' : started ? message : '준비되면 시작을 눌러 주세요'}</p>
 
       <div className="shutter-row">
         <span />

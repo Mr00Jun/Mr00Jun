@@ -278,3 +278,4 @@ details.advanced h2 { margin-top: 18px; }
 .gpu-row > div { flex: 1; display: flex; flex-direction: column; gap: 2px; }
 .gpu-row.ok { border-style: solid; margin: 0; font-size: 13px; }
 a.btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; color: inherit; padding: 8px 14px; border-radius: 10px; border: 1px solid currentColor; white-space: nowrap; }
+.upload-progress { background: #000d; z-index: 2; }
