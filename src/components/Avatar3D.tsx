@@ -230,6 +230,12 @@ export default function Avatar3D({ profile, photos, style, autoRotate, viewRef, 
       a.skinMaterial.color.set(style.skinTone);
       a.skinMaterial.needsUpdate = true;
     };
+    // 사진을 모형에 덧씌운 얼굴은 실제와 닮지 않아 혼란만 줌 → 실사(3단계)가 나오기 전엔 얼굴 없이 기본 머리
+    if (a.anny && !splatHead) {
+      removeRealHead();
+      resetAnny();
+      return;
+    }
     if (a.anny && photos.frontLandmarks && photos.face.front && !splatHead) {
       removeRealHead();
       const lm = photos.frontLandmarks, front = photos.face.front;
