@@ -69,48 +69,136 @@ function sharpness(ctx: CanvasRenderingContext2D, pts: NormalizedLandmark[], W: 
 /**
  * 찍어 둔 얼굴 영상 파일 → 각도별 프레임
  * 폰을 들고 자연스럽게 찍은 영상(가까이, 흔들림, 폰을 움직이며)도 그대로 받는다.
+ *
+ * 휴대폰 브라우저마다 영상 '되감기(seek)'가 안 되거나 아주 느린 경우가 있어서,
+ * 영상을 소리 없이 재생하면서 지나가는 프레임을 잡는 방식으로 읽는다 (어느 폰에서나 동작).
  */
 export async function framesFromVideoFile(file: Blob, onProgress?: (msg: string) => void): Promise<CapturedFrame[]> {
   const url = URL.createObjectURL(file);
   const video = document.createElement('video');
   video.muted = true;
+  video.defaultMuted = true;
   video.playsInline = true;
+  video.setAttribute('playsinline', '');
+  video.setAttribute('muted', '');
   video.preload = 'auto';
+  // 화면 밖에 붙여 둬야 일부 폰에서 영상이 실제로 디코딩됨
+  video.style.cssText = 'position:fixed;left:-10px;top:-10px;width:2px;height:2px;opacity:0;pointer-events:none';
+  document.body.appendChild(video);
   video.src = url;
   try {
-    await new Promise<void>((res, rej) => {
-      video.onloadeddata = () => res();
-      video.onerror = () => rej(new Error('이 영상 형식은 열 수 없어요. 휴대폰 기본 카메라로 찍은 영상을 올려 주세요.'));
-    });
-    const dur = video.duration;
-    if (!isFinite(dur) || dur <= 0) throw new Error('영상 길이를 알 수 없어요');
     const lm = await getVideoLandmarker();
-    // 긴 변 1280 으로 (원본 해상도가 커도 충분, 메모리 절약)
-    const s = Math.min(1, 1280 / Math.max(video.videoWidth, video.videoHeight));
-    const c = document.createElement('canvas');
-    c.width = Math.round(video.videoWidth * s); c.height = Math.round(video.videoHeight * s);
-    const ctx = c.getContext('2d', { willReadFrequently: true })!;
     const picker = new FramePicker(DENSE_BINS, 2.5);
-    const fps = Math.min(15, Math.max(6, 240 / dur)); // 짧은 영상은 촘촘하게, 긴 영상은 성기게
-    const n = Math.floor(dur * fps);
-    let ts = 0;
-    for (let i = 0; i < n; i++) {
-      const t = (i + 0.5) / fps;
-      await new Promise<void>((res) => { video.onseeked = () => res(); video.currentTime = Math.min(t, dur - 0.01); });
-      ctx.drawImage(video, 0, 0, c.width, c.height);
-      ts += 1000 / fps;
-      picker.offer(c, ctx, lm.detectForVideo(c, ts).faceLandmarks[0]);
-      if (i % 10 === 0) onProgress?.(`영상에서 얼굴 각도 찾는 중… ${Math.round((i / n) * 100)}% (${picker.best.size}개 각도)`);
+    await new Promise<void>((res) => {
+      const t = setTimeout(() => res(), 20000); // 못 열면 아래에서 앱이 직접 변환
+      video.onloadedmetadata = () => { clearTimeout(t); res(); };
+      video.onerror = () => { clearTimeout(t); res(); }; // 못 여는 형식 → 아래에서 앱이 직접 변환
+    });
+    let c: HTMLCanvasElement | null = null, ctx: CanvasRenderingContext2D | null = null;
+    let busy = false, ts = 0, seen = 0;
+    const grab = () => {
+      if (busy || !video.videoWidth) return;
+      busy = true;
+      try {
+        if (!c) {
+          const s = Math.min(1, 1280 / Math.max(video.videoWidth, video.videoHeight));
+          c = document.createElement('canvas');
+          c.width = Math.round(video.videoWidth * s); c.height = Math.round(video.videoHeight * s);
+          ctx = c.getContext('2d', { willReadFrequently: true })!;
+        }
+        ctx!.drawImage(video, 0, 0, c.width, c.height);
+        ts = Math.max(ts + 1, Math.round(video.currentTime * 1000));
+        picker.offer(c, ctx!, lm.detectForVideo(c, ts).faceLandmarks[0]);
+        seen++;
+        if (seen % 5 === 0) {
+          const pct = video.duration ? Math.round((video.currentTime / video.duration) * 100) : 0;
+          onProgress?.(`영상에서 얼굴 각도 찾는 중… ${pct}% (${picker.best.size}개 각도)`);
+        }
+      } finally {
+        busy = false;
+      }
+    };
+    if (!video.videoWidth) {
+      onProgress?.('이 브라우저가 못 읽는 영상 형식이라 앱이 직접 변환하는 중… (1~3분)');
+      await framesViaFfmpeg(file, picker, lm, onProgress);
+      return finishFrames(picker);
     }
-    const frames = picker.frames();
-    const front = frames.some((f) => Math.abs(f.yaw) <= 7.5);
-    if (!front || frames.length < 5) {
-      throw new Error(frames.length
-        ? `얼굴 각도가 ${frames.length}개만 찾혔어요. 정면과 양옆이 조금씩 나오게 고개를 돌린 영상이면 돼요.`
-        : '영상에서 얼굴을 찾지 못했어요. 얼굴이 보이는 영상을 올려 주세요.');
+    // 천천히 재생할수록 더 많은 프레임을 볼 수 있음 (얼굴 인식이 따라올 수 있게)
+    video.playbackRate = 0.5;
+    await new Promise<void>((res, rej) => {
+      const hasRVFC = 'requestVideoFrameCallback' in video;
+      let iv = 0;
+      const done = () => { clearInterval(iv); res(); };
+      video.onended = done;
+      video.onerror = () => { clearInterval(iv); rej(new Error('영상을 재생하지 못했어요')); };
+      if (hasRVFC) {
+        const loop = () => { grab(); if (!video.ended) (video as HTMLVideoElement & { requestVideoFrameCallback(cb: () => void): number }).requestVideoFrameCallback(loop); };
+        (video as HTMLVideoElement & { requestVideoFrameCallback(cb: () => void): number }).requestVideoFrameCallback(loop);
+      } else {
+        iv = window.setInterval(grab, 60);
+      }
+      // 안전장치: 영상 길이 × 3 + 10초가 지나면 그때까지 모은 것으로 끝냄
+      const limit = (isFinite(video.duration) ? video.duration * 3 : 60) * 1000 + 10000;
+      setTimeout(done, limit);
+      video.play().catch(() => rej(new Error('영상을 재생하지 못했어요. 다시 시도해 주세요.')));
+    });
+    video.pause();
+    if (picker.best.size === 0) {
+      // 브라우저가 영상을 열긴 했지만 화면을 못 그림 (HEVC 등) → 앱이 직접 풀어서 다시 시도
+      onProgress?.('이 브라우저가 못 읽는 영상 형식이라 앱이 직접 변환하는 중… (1~3분)');
+      await framesViaFfmpeg(file, picker, lm, onProgress);
     }
-    return frames;
+    return finishFrames(picker);
   } finally {
+    video.pause();
+    video.remove();
     URL.revokeObjectURL(url);
+  }
+}
+
+function finishFrames(picker: FramePicker): CapturedFrame[] {
+  const frames = picker.frames();
+  const front = frames.some((f) => Math.abs(f.yaw) <= 7.5);
+  if (!front || frames.length < 5) {
+    throw new Error(frames.length
+      ? `얼굴 각도가 ${frames.length}개만 찾혔어요. 정면과 양옆이 조금씩 나오게 고개를 돌린 영상이면 돼요.`
+      : '영상에서 얼굴을 찾지 못했어요. 얼굴이 보이는 영상을 올려 주세요.');
+  }
+  return frames;
+}
+
+/** 브라우저가 못 여는 영상(HEVC 등): ffmpeg(WebAssembly)로 직접 프레임을 꺼냄 */
+async function framesViaFfmpeg(
+  file: Blob, picker: FramePicker,
+  lm: Awaited<ReturnType<typeof getVideoLandmarker>>, onProgress?: (msg: string) => void,
+) {
+  const { FFmpeg } = await import('@ffmpeg/ffmpeg');
+  const ff = new FFmpeg();
+  ff.on('progress', ({ progress }) => {
+    if (progress >= 0 && progress <= 1) onProgress?.(`영상 변환 중… ${Math.round(progress * 100)}%`);
+  });
+  const base = `${location.origin}${import.meta.env.BASE_URL}ffmpeg`;
+  onProgress?.('영상 변환기 받는 중… (처음 한 번 30MB)');
+  await ff.load({ coreURL: `${base}/ffmpeg-core.js`, wasmURL: `${base}/ffmpeg-core.wasm` });
+  try {
+    await ff.writeFile('in.mp4', new Uint8Array(await file.arrayBuffer()));
+    await ff.exec(['-i', 'in.mp4', '-an', '-vf', 'fps=8,scale=-2:960', '-q:v', '3', 'f_%04d.jpg']);
+    const names = (await ff.listDir('/')).map((e) => e.name).filter((n) => n.startsWith('f_')).sort();
+    const c = document.createElement('canvas');
+    const ctx = c.getContext('2d', { willReadFrequently: true })!;
+    let ts = 0;
+    for (let i = 0; i < names.length; i++) {
+      const data = await ff.readFile(names[i]);
+      await ff.deleteFile(names[i]);
+      const bmp = await createImageBitmap(new Blob([data as BlobPart], { type: 'image/jpeg' }));
+      if (c.width !== bmp.width || c.height !== bmp.height) { c.width = bmp.width; c.height = bmp.height; }
+      ctx.drawImage(bmp, 0, 0);
+      bmp.close();
+      ts += 125;
+      picker.offer(c, ctx, lm.detectForVideo(c, ts).faceLandmarks[0]);
+      if (i % 5 === 0) onProgress?.(`영상에서 얼굴 각도 찾는 중… ${Math.round((i / names.length) * 100)}% (${picker.best.size}개 각도)`);
+    }
+  } finally {
+    ff.terminate();
   }
 }

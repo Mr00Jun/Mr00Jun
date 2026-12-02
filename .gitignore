@@ -4,3 +4,4 @@ dist
 public/mediapipe/wasm
 __pycache__/
 public/brush
+public/ffmpeg

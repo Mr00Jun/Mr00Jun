@@ -474,6 +474,7 @@ export default function App() {
                 ))}
               </div>
               <div className="stage-top">
+                {!splatHead && faceDone && <span className="chip-status">CG 미리보기 · 실사는 3단계에서</span>}
                 {(splatHead || bodySplat) && (
                   <button className={`chip-status toggle ${showSplat ? 'on' : ''}`} onClick={() => setShowSplat(!showSplat)}>
                     {showSplat ? '실사' : '기본'}
