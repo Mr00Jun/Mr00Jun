@@ -22,7 +22,8 @@ export interface GarmentPiece {
 }
 
 let segPromise: Promise<ImageSegmenter> | null = null;
-function getSegmenter() {
+/** 사람 부위 분리 AI (0 배경 · 1 머리카락 · 2 몸 피부 · 3 얼굴 피부 · 4 옷 · 5 기타) */
+export function getSegmenter() {
   if (!segPromise) {
     segPromise = (async () => {
       const { ImageSegmenter, FilesetResolver } = await import('@mediapipe/tasks-vision');

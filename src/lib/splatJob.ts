@@ -9,6 +9,7 @@
  */
 import { zipSync, strToU8 } from 'fflate';
 import { loadImage } from './image';
+import { getSegmenter } from './garment';
 import type { FaceScan } from './types';
 import { FACE_TRIANGLES } from '../avatar/faceTopology';
 import { bundleAdjust, similarity, weakToPerspective } from './perspectiveBA';
@@ -121,6 +122,25 @@ export async function buildDataset(scan: FaceScan, landmarks: number[], frontPho
     } else {
       ctx.drawImage(img, x0, y0, size, size, 0, 0, OUT, OUT);
     }
+    // 옷(스웨터 등)은 지움 → 실사 머리에 옷 조각이 붙지 않게. 머리카락·얼굴·목 피부만 남김
+    try {
+      const seg = await getSegmenter();
+      const res = seg.segment(c);
+      const cm = res.categoryMask;
+      if (cm) {
+        const cat = cm.getAsUint8Array();
+        const sx = cm.width / OUT, sy = cm.height / OUT;
+        const id = ctx.getImageData(0, 0, OUT, OUT);
+        for (let y = 0; y < OUT; y++) for (let x = 0; x < OUT; x++) {
+          const k = cat[Math.floor(y * sy) * cm.width + Math.floor(x * sx)];
+          if (k === 4 || k === 5) { const i = (y * OUT + x) * 4; id.data[i] = id.data[i + 1] = id.data[i + 2] = 255; }
+        }
+        ctx.putImageData(id, 0, 0);
+      }
+      res.close?.();
+    } catch (e) {
+      console.warn('옷 지우기 실패 (그대로 진행)', e);
+    }
     const blob: Blob = await new Promise((r) => c.toBlob((b) => r(b!), 'image/jpeg', 0.93));
     const name = `images/frame_${String(k).padStart(3, '0')}.jpg`;
     files[name] = new Uint8Array(await blob.arrayBuffer());
@@ -191,7 +211,7 @@ export async function buildDataset(scan: FaceScan, landmarks: number[], frontPho
 /** 머리만 남기기 위한 범위 (데이터셋 좌표 = 크롭 좌표 - HEAD_C) */
 export function datasetMeta(landmarks: number[]) {
   const fh = Math.hypot(landmarks[152 * 3] - landmarks[10 * 3], landmarks[152 * 3 + 1] - landmarks[10 * 3 + 1]);
-  return { center: [0, -fh * 0.1, 0], radius: fh * 1.0, chinY: landmarks[152 * 3 + 1] - HEAD_C[1], neckMargin: fh * 0.12 };
+  return { center: [0, -fh * 0.1, 0], radius: fh * 1.0, chinY: landmarks[152 * 3 + 1] - HEAD_C[1], neckMargin: fh * 0.02 }; // 턱 바로 아래까지만 (아래는 옷·몸)
 }
 
 /** 서버 결과(head.ply)는 '정면 크롭 좌표 - HEAD_C' 기준 → 앱에서 HEAD_C 를 더해 배치 */
