@@ -188,6 +188,8 @@ details.alt[open] summary { margin-bottom: 12px; }
 /* splat head */
 .stage-top { position: absolute; top: 10px; left: 10px; right: 10px; display: flex; gap: 6px; justify-content: flex-end; pointer-events: none; }
 .chip-status { pointer-events: auto; padding: 6px 10px; border-radius: 99px; background: #000000aa; font-size: 12px; backdrop-filter: blur(8px); }
+.chip-status:has(.chip-face) { display: inline-flex; align-items: center; gap: 6px; padding-left: 4px; }
+.chip-face { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; }
 .chip-status.error { color: #ffb3a7; }
 .chip-status.toggle.on { background: var(--accent); color: var(--accent-ink); font-weight: 700; }
 .server-box { padding-top: 16px; }

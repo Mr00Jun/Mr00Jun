@@ -177,10 +177,10 @@ export default function App() {
     return true;
   };
 
-  const trainFaceInApp = () => photos.scan && photos.frontLandmarks && runInApp('얼굴 실사 만들기',
-    () => buildDataset(photos.scan!, photos.frontLandmarks!, photos.face.front!), 3000,
+  const trainFaceInApp = (ph: Photos = photos) => ph.scan && ph.frontLandmarks && runInApp('내 얼굴 3D 만들기',
+    () => buildDataset(ph.scan!, ph.frontLandmarks!, ph.face.front!), 3000,
     (ply) => {
-      const r = cropSplatPly(ply, datasetMeta(photos.frontLandmarks!));
+      const r = cropSplatPly(ply, datasetMeta(ph.frontLandmarks!));
       setSplatHead(r.bytes);
       return `✓ 얼굴 실사 완료 (${r.kept.toLocaleString()}개 점)`;
     });
@@ -319,6 +319,9 @@ export default function App() {
       setPhotos(next);
       setStyle((s) => ({ ...s, skinToneAuto: true }));
       setSplatHead(null); // 이전 실사 머리는 새 스캔과 위치가 맞지 않음
+      setProcessing(null);
+      // 영상만 올리면 바로 내 얼굴 3D 를 만들기 시작 (따로 3단계를 누르지 않아도 됨)
+      await trainFaceInApp(next);
     } catch (e) {
       console.error(e);
       alert('스캔 처리에 실패했어요. 밝은 곳에서 다시 시도해 주세요.');
@@ -474,7 +477,13 @@ export default function App() {
                 ))}
               </div>
               <div className="stage-top">
-                {!splatHead && faceDone && <span className="chip-status">실사 만들기 전 · 3단계에서 내 얼굴로</span>}
+                {!splatHead && faceDone && !training && (
+                  <button className="chip-status toggle" onClick={() => makeReal()}>
+                    {photos.face.front && <img className="chip-face" src={photos.face.front} alt="" />}
+                    얼굴 3D 아직 없음 · 눌러서 만들기
+                  </button>
+                )}
+                {!splatHead && training && !training.done && <span className="chip-status">내 얼굴 3D 만드는 중…</span>}
                 {(splatHead || bodySplat) && (
                   <button className={`chip-status toggle ${showSplat ? 'on' : ''}`} onClick={() => setShowSplat(!showSplat)}>
                     {showSplat ? '실사' : '기본'}
