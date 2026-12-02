@@ -24,7 +24,7 @@ SH_C0 = 0.28209479177387814
 
 def _load_dataset(root: Path, device, max_side: int = 1280):
     tj = json.loads((root / "transforms.json").read_text())
-    imgs, Ks, c2ws, valid = [], [], [], []
+    imgs, Ks, c2ws, valid, weights, syn = [], [], [], [], [], []
     for fr in tj["frames"]:
         p = root / fr["file_path"]
         im = Image.open(p).convert("RGB")
@@ -58,9 +58,11 @@ def _load_dataset(root: Path, device, max_side: int = 1280):
             vm[:] = False
             vm[max(0, int(math.ceil(cv[1] * sy))):int(cv[3] * sy), max(0, int(math.ceil(cv[0] * sx))):int(cv[2] * sx)] = True
         valid.append(vm.to(device))
+        weights.append(float(fr.get("weight", 1.0)))
+        syn.append(bool(fr.get("synthetic")))
     Ks = torch.tensor(Ks, dtype=torch.float32, device=device)
     c2ws = torch.from_numpy(np.stack(c2ws)).to(device)
-    return imgs, Ks, c2ws, valid
+    return imgs, Ks, c2ws, valid, weights, syn
 
 
 def _load_points(path: Path):
@@ -113,7 +115,7 @@ def train(data: Path, out_ply: Path, iters: int = 5000,
     import os
     dev = torch.device(os.environ.get("GS_DEVICE", "cuda"))
     torch.manual_seed(0)
-    imgs, Ks, c2ws, valid = _load_dataset(data, dev, int(os.environ.get("GS_MAX_SIDE", "1280")))
+    imgs, Ks, c2ws, valid, weights, syn = _load_dataset(data, dev, int(os.environ.get("GS_MAX_SIDE", "1280")))
     C = len(imgs)
     tj = json.loads((data / "transforms.json").read_text())
     xyz, rgb = _load_points(data / tj.get("ply_file_path", "points.ply"))
@@ -159,7 +161,7 @@ def train(data: Path, out_ply: Path, iters: int = 5000,
         gt = imgs[ci].float()[None] / 255.0
         H, W = gt.shape[1:3]
         c2w = c2ws[ci:ci + 1]
-        if step >= pose_start:
+        if step >= pose_start and not syn[ci]:  # AI 보조 사진은 자세 고정
             dR = _rodrigues(pose[ci:ci + 1, :3])
             adj = torch.eye(4, device=dev)[None].clone()
             adj[:, :3, :3] = dR
@@ -177,7 +179,7 @@ def train(data: Path, out_ply: Path, iters: int = 5000,
         pred = torch.where(valid[ci][None], render[..., :3], gt)  # 사진 밖은 비교하지 않음
         l1 = (pred - gt).abs().mean()
         ssim = _ssim(pred.permute(0, 3, 1, 2), gt.permute(0, 3, 1, 2))
-        loss = 0.8 * l1 + 0.2 * (1 - ssim)
+        loss = weights[ci] * (0.8 * l1 + 0.2 * (1 - ssim))
         loss = loss + 0.01 * torch.sigmoid(params["opacities"]).mean() + 0.01 * torch.exp(params["scales"]).mean() / scene_scale
         loss.backward()
         for o in opts.values():

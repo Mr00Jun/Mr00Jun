@@ -200,6 +200,10 @@ export async function buildDataset(scan: FaceScan, landmarks: number[], frontPho
   files['points.ply'] = strToU8(plyAscii(pts));
 
   files['meta.json'] = strToU8(JSON.stringify(datasetMeta(landmarks)));
+  // 얼굴 점 468개 (데이터셋 좌표) — 서버가 AI 로 옆·뒷머리를 채울 때 위치 맞추기에 씀
+  files['landmarks.json'] = strToU8(JSON.stringify(Array.from({ length: 468 }, (_, i) => [
+    landmarks[i * 3] - HEAD_C[0], landmarks[i * 3 + 1] - HEAD_C[1], landmarks[i * 3 + 2] - HEAD_C[2],
+  ])));
   files['transforms.json'] = strToU8(JSON.stringify({
     camera_model: 'OPENCV',
     frames,

@@ -52,6 +52,17 @@ def run_job(job_dir: Path, report: Callable[[str, float, str], None], raw: bool 
     if TRAINER == "gsplat" and not FAKE_TRAIN:
         import gs_train
         total = iters or MAX_ITERS
+        # 영상에 안 찍힌 옆·뒷머리를 AI 로 채움 (얼굴 데이터셋 + TRELLIS 가 설치돼 있을 때)
+        if os.environ.get("AI_FILL", "1") != "0" and (data / "landmarks.json").exists():
+            try:
+                import ai_fill
+                if ai_fill.available():
+                    n_ai = ai_fill.fill(data, report=lambda m: report("running", 0.03, m))
+                    report("running", 0.03, f"AI 보조 사진 {n_ai}장 추가")
+            except Exception as e:  # noqa: BLE001 — 실패해도 실제 사진만으로 계속
+                import traceback
+                traceback.print_exc()
+                report("running", 0.03, f"AI 채우기 건너뜀: {str(e)[:80]}")
         gs_train.train(data, splat, total, lambda s, t, m: report("running", 0.03 + 0.92 * s / t, m))
         result = job_dir / "head.ply"
         shutil.move(str(splat), result)
