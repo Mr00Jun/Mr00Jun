@@ -145,6 +145,9 @@ def _landmarks3d(gs, vm, K, size, raster):
     if lm is None:
         return None
     depth, alpha = depth.cpu(), alpha.cpu()
+    # 똑바로 선 얼굴만 (거꾸로/누운 얼굴은 점 순서가 틀어져 정렬이 뒤집힘)
+    if lm[152, 1] <= lm[10, 1] or lm[263, 0] <= lm[33, 0]:
+        return None
     yaw = abs(math.degrees(math.atan2(lm[454, 2] - lm[234, 2], lm[454, 0] - lm[234, 0])))
     ev = (lm[263, :2] - lm[33, :2]) * size
     roll = abs(math.degrees(math.atan2(ev[1], ev[0])))
@@ -186,10 +189,12 @@ def align_to_face(gs, target_lm: np.ndarray, raster, front_vm=None, front_K=None
     K = torch.tensor([[f, 0, size / 2], [0, f, size / 2], [0, 0, 1]], dtype=torch.float32)
     axes = [torch.tensor(a, dtype=torch.float32) for a in
             ([1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1])]
+    dirs = [F.normalize(torch.tensor([x, y, z], dtype=torch.float32), dim=0)
+            for x in (-1, 0, 1) for y in (-1, 0, 1) for z in (-1, 0, 1) if (x, y, z) != (0, 0, 0)]
     best = None
-    for d in axes:
+    for d in dirs:
         for up in axes:
-            if abs(float(d @ up)) > 0.5:
+            if abs(float(d @ up)) > 0.75:
                 continue
             r = _landmarks3d(gs, look_at(c + d * ext * 2.6, c, up), K, size, raster)
             if r is not None and r[1].sum() >= 200 and (best is None or r[2] < best[2]):
@@ -201,7 +206,7 @@ def align_to_face(gs, target_lm: np.ndarray, raster, front_vm=None, front_K=None
     gs = _apply(gs, s, R, t)
     total_s = s
     if front_vm is not None:
-        for _ in range(2):
+        for _ in range(3):
             r = _landmarks3d(gs, front_vm, front_K, size * 2, raster)
             if r is None or r[1].sum() < 200:
                 break
