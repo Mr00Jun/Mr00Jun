@@ -490,7 +490,7 @@ export default function App() {
                 </div>
                 <div className={`check ${faceDone ? 'done' : 'now'}`}>
                   <span className="dot">{faceDone ? '✓' : '1'}</span>
-                  <div><b>얼굴 스캔</b><span className="muted small">고개를 천천히 좌우로 · 30초</span></div>
+                  <div><b>얼굴 스캔</b><span className="muted small">셀카 영상 찍기 또는 찍어 둔 영상 올리기</span></div>
                   <button className={faceDone ? 'ghost small' : 'primary small'} onClick={() => setScanning(true)}>{faceDone ? '다시' : '시작'}</button>
                 </div>
                 <div className={`check ${bodyDone ? 'done' : faceDone ? 'now' : ''}`}>

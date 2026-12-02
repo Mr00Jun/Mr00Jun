@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { getVideoLandmarker, LM } from '../lib/faceMesh';
+import { getVideoLandmarker } from '../lib/faceMesh';
+import { DENSE_BINS, FramePicker, framesFromVideoFile, NORMAL_BINS } from '../lib/framePick';
 import type { CapturedFrame } from '../lib/faceScan';
 
 interface Props {
@@ -10,8 +11,8 @@ interface Props {
 }
 
 // 각도 칸: +가 본인 기준 왼쪽으로 돌린 것 (거울 화면에서 화면 왼쪽)
-const NORMAL = { bins: [50, 40, 30, 20, 10, 0, -10, -20, -30, -40, -50], tol: 5 };
-const DENSE = { bins: Array.from({ length: 25 }, (_, i) => 60 - i * 5), tol: 2.5 };
+const NORMAL = { bins: NORMAL_BINS, tol: 5 };
+const DENSE = { bins: DENSE_BINS, tol: 2.5 };
 
 /**
  * 영상 스캔: 정면을 본 뒤 고개를 천천히 왼쪽 → 오른쪽으로 돌리면
@@ -27,7 +28,23 @@ export default function VideoScan({ onDone, onClose, dense }: Props) {
   const [message, setMessage] = useState('얼굴 인식 준비 중…');
   const [ok, setOk] = useState(false);
   const [started, setStarted] = useState(false);
-  const best = useRef(new Map<number, { frame: CapturedFrame; score: number }>());
+  const pickerRef = useRef<FramePicker | null>(null);
+  const filledSize = useRef(0);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [fileMsg, setFileMsg] = useState<string | null>(null);
+  const onFile = async (f: File | undefined) => {
+    if (!f) return;
+    doneRef.current = true; // 실시간 스캔 멈춤
+    setFileMsg('영상 여는 중…');
+    try {
+      const frames = await framesFromVideoFile(f, setFileMsg);
+      setFileMsg('완료! 3D 얼굴을 만들고 있어요');
+      onDone(frames);
+    } catch (e) {
+      doneRef.current = false;
+      setFileMsg('✕ ' + (e as Error).message);
+    }
+  };
   const doneRef = useRef(false);
 
   useEffect(() => {
@@ -60,10 +77,12 @@ export default function VideoScan({ onDone, onClose, dense }: Props) {
       if (doneRef.current) return;
       doneRef.current = true;
       setMessage('완료! 3D 얼굴을 만들고 있어요');
-      const frames = [...best.current.values()].map((b) => b.frame);
+      const frames = picker.frames();
       setTimeout(() => onDone(frames), 300);
     };
 
+    const picker = new FramePicker(BINS, BIN_TOL);
+    pickerRef.current = picker;
     getVideoLandmarker().then((lm) => {
       const tick = () => {
         if (stop || doneRef.current) return;
@@ -71,59 +90,23 @@ export default function VideoScan({ onDone, onClose, dense }: Props) {
         if (v && v.readyState >= 2 && v.videoWidth) {
           if (work.width !== v.videoWidth) { work.width = v.videoWidth; work.height = v.videoHeight; }
           wctx.drawImage(v, 0, 0);
-          const res = lm.detectForVideo(work, performance.now());
-          const pts = res.faceLandmarks[0];
-          const W = work.width, H = work.height, short = Math.min(W, H);
-          if (!pts) {
+          const pts = lm.detectForVideo(work, performance.now()).faceLandmarks[0];
+          const r = picker.offer(work, wctx, pts);
+          if (!r) {
             setOk(false);
-            setMessage(best.current.size ? '얼굴이 화면에서 벗어났어요. 천천히 돌려 주세요' : '얼굴이 화면에 보이게 해 주세요');
+            setMessage(picker.best.size ? '얼굴이 화면에서 벗어났어요. 천천히 돌려 주세요' : '얼굴이 화면에 보이게 해 주세요');
           } else {
-            const p = (i: number) => ({ x: pts[i].x * W, y: pts[i].y * H, z: pts[i].z * W });
-            const r = p(LM.rightFaceEdge), l = p(LM.leftFaceEdge), top = p(LM.foreheadTop), chin = p(LM.chin);
-            const faceH = Math.hypot(chin.x - top.x, chin.y - top.y) / short;
-            const cx = ((top.x + chin.x) / 2 - W / 2) / short, cy = ((top.y + chin.y) / 2 - H / 2) / short;
-            const yaw = (Math.atan2(l.z - r.z, l.x - r.x) * 180) / Math.PI;
-            // 밝기
-            const s = short * 0.15;
-            const d = wctx.getImageData(Math.max(0, pts[1].x * W - s / 2), Math.max(0, pts[1].y * H - s / 2), s, s).data;
-            let luma = 0;
-            for (let i = 0; i < d.length; i += 16) luma += d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
-            luma /= d.length / 16;
-
-            let problem: string | null = null;
-            if (faceH < 0.28) problem = '조금 더 가까이 와 주세요';
-            else if (faceH > 0.6) problem = '조금 뒤로 가 주세요';
-            // 고개를 돌리면 얼굴 중심이 자연스럽게 옆으로 이동하므로, 정면일 때만 엄격하게 확인
-            else if (Math.abs(cx) > (Math.abs(yaw) < 12 ? 0.14 : 0.3) || Math.abs(cy) > 0.18) problem = '얼굴을 타원 가운데에 맞춰 주세요';
-            else if (luma < 70) problem = '조금 더 밝은 곳으로 가 주세요';
-
-            if (problem) { setOk(false); setMessage(problem); }
-            else {
-              setOk(true);
-              // 가장 가까운 각도 칸에 저장 (칸 중심에 가까울수록 좋은 프레임)
-              const bin = BINS.reduce((b, c) => (Math.abs(c - yaw) < Math.abs(b - yaw) ? c : b), BINS[0]);
-              const dist = Math.abs(bin - yaw);
-              if (dist <= BIN_TOL) {
-                const score = -dist;
-                const prev = best.current.get(bin);
-                if (!prev || score > prev.score) {
-                  const snap = document.createElement('canvas');
-                  snap.width = W; snap.height = H;
-                  snap.getContext('2d')!.drawImage(work, 0, 0);
-                  const landmarks: number[] = [];
-                  for (const q of pts) landmarks.push(q.x, q.y, q.z);
-                  best.current.set(bin, { frame: { canvas: snap, landmarks, yaw }, score });
-                  if (!prev) setFilled(new Set(best.current.keys()));
-                }
-              }
-              const have = best.current;
-              const leftMissing = REQUIRED.filter((b) => b > 0 && !have.has(b));
-              const rightMissing = REQUIRED.filter((b) => b < 0 && !have.has(b));
-              if (!have.has(0)) setMessage('먼저 카메라를 정면으로 봐 주세요');
-              else if (leftMissing.length) setMessage('천천히 고개를 왼쪽으로 돌려 주세요  ←');
-              else if (rightMissing.length) setMessage('이제 천천히 오른쪽으로 돌려 주세요  →');
-              else finish();
-            }
+            // 가까이 찍든, 가운데가 아니든 그대로 받음. 너무 멀 때만 살짝 안내 (그래도 계속 모음)
+            setOk(true);
+            const have = picker.best;
+            if (have.size !== filledSize.current) { filledSize.current = have.size; setFilled(new Set(have.keys())); }
+            const leftMissing = REQUIRED.filter((b) => b > 0 && !have.has(b));
+            const rightMissing = REQUIRED.filter((b) => b < 0 && !have.has(b));
+            if (r.faceH < 0.18) setMessage('조금 더 가까이 오면 더 선명해요');
+            else if (!have.has(0)) setMessage('카메라를 정면으로 봐 주세요');
+            else if (leftMissing.length) setMessage('천천히 고개를 왼쪽으로 돌려 주세요  ←');
+            else if (rightMissing.length) setMessage('이제 천천히 오른쪽으로 돌려 주세요  →');
+            else finish();
           }
         }
         tid = window.setTimeout(tick, 90);
@@ -145,12 +128,20 @@ export default function VideoScan({ onDone, onClose, dense }: Props) {
       </div>
 
       <div className="camera-box">
-        {error ? <div className="camera-error">{error}</div> : <video ref={videoRef} playsInline muted className="mirror" />}
+        <input ref={fileRef} type="file" accept="video/*" hidden onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ''; }} />
+        {fileMsg && (
+          <div className="scan-intro">
+            <p>{fileMsg}</p>
+            {fileMsg.startsWith('✕') && <button className="ghost" onClick={() => fileRef.current?.click()}>다른 영상 올리기</button>}
+          </div>
+        )}
+        {error ? <div className="camera-error">{error}<br /><button className="primary" onClick={() => fileRef.current?.click()}>📁 찍어 둔 영상 올리기</button></div> : <video ref={videoRef} playsInline muted className="mirror" />}
         {!error && <div className={`guide-face ${ok ? 'ok' : ''}`} />}
         {!started && !error && (
           <div className="scan-intro">
-            <p><b>무표정으로 입을 다문 채</b><br />정면을 본 뒤 고개를 천천히<br />왼쪽 → 오른쪽으로 돌려 주세요</p>
-            <button className="primary" onClick={() => setStarted(true)}>시작</button>
+            <p>정면을 본 뒤 고개를 천천히<br />왼쪽 → 오른쪽으로 돌려 주세요<br /><span className="muted small">평소 셀카처럼 가까이 찍어도 괜찮아요</span></p>
+            <button className="primary" onClick={() => setStarted(true)}>촬영 시작</button>
+            <button className="ghost" onClick={() => fileRef.current?.click()}>📁 찍어 둔 영상 올리기</button>
           </div>
         )}
       </div>
@@ -168,7 +159,7 @@ export default function VideoScan({ onDone, onClose, dense }: Props) {
       <div className="shutter-row">
         <span />
         {canFinishEarly && !doneRef.current ? (
-          <button className="ghost" onClick={() => { doneRef.current = true; onDone([...best.current.values()].map((x) => x.frame)); }}>
+          <button className="ghost" onClick={() => { doneRef.current = true; onDone(pickerRef.current?.frames() ?? []); }}>
             여기까지로 만들기
           </button>
         ) : <span className="muted small">{count}/{REQUIRED.length} 각도</span>}
