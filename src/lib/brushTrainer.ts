@@ -12,17 +12,43 @@ interface BrushModule {
 }
 
 let modPromise: Promise<BrushModule> | null = null;
-function loadBrush(): Promise<BrushModule> {
+let dlListener: ((msg: string) => void) | undefined;
+/** 학습기(약 37MB) 받기 + 준비. 받는 진행률을 알려줌. 미리 불러 두면(prefetch) 나중에 바로 시작 */
+export function loadBrush(onStage?: (msg: string) => void): Promise<BrushModule> {
+  if (onStage) dlListener = onStage;
   if (!modPromise) {
     modPromise = (async () => {
-      const url = `${import.meta.env.BASE_URL}brush/brush_js.js`;
-      const mod = (await import(/* @vite-ignore */ url)) as BrushModule;
-      await mod.default();
+      const base = `${import.meta.env.BASE_URL}brush/`;
+      const mod = (await import(/* @vite-ignore */ `${base}brush_js.js`)) as BrushModule;
+      const res = await fetch(`${base}brush_js_bg.wasm`);
+      if (!res.ok || !res.body) throw new Error('휴대폰 학습기를 받지 못했어요');
+      const total = +(res.headers.get('content-length') ?? 0);
+      const reader = res.body.getReader();
+      const parts: Uint8Array[] = [];
+      let got = 0, lastShown = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        parts.push(value); got += value.length;
+        if (got - lastShown > 512 * 1024) {
+          lastShown = got;
+          dlListener?.(`휴대폰 학습기 받는 중… ${(got / 1e6).toFixed(0)}MB${total && total > got ? ` / ${(total / 1e6).toFixed(0)}MB` : ''} (처음 한 번만)`);
+        }
+      }
+      const bytes = new Uint8Array(got);
+      let o = 0; for (const p of parts) { bytes.set(p, o); o += p.length; }
+      dlListener?.('휴대폰 학습기 준비 중…');
+      await mod.default({ module_or_path: bytes });
       return mod;
     })();
     modPromise.catch(() => { modPromise = null; });
   }
   return modPromise;
+}
+
+/** 시간 안에 안 끝나면 어느 단계에서 멈췄는지 알려주는 오류로 */
+function within<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  return Promise.race([p, new Promise<T>((_, rej) => setTimeout(() => rej(new Error(`${what}에서 멈췄어요 (${Math.round(ms / 1000)}초 초과)`)), ms))]);
 }
 
 /** 이 휴대폰/브라우저에서 앱 안 학습이 가능한지. 불가능하면 이유를 돌려줌 */
@@ -44,11 +70,15 @@ export async function trainInApp(
     iters: number; onProgress: (p: TrainProgress) => void; isCancelled: () => boolean; maxRes?: number;
     /** 학습 중간 결과 (만들어지는 중인 얼굴을 바로 보여주기 위해) */
     onPreview?: (ply: ArrayBuffer) => void; previewEvery?: number;
+    /** 단계 안내 (받는 중 / GPU 켜는 중 / 시작 중) */
+    onStage?: (msg: string) => void;
   },
 ): Promise<ArrayBuffer> {
-  const mod = await loadBrush();
+  const mod = await within(loadBrush(opts.onStage), 300000, '휴대폰 학습기 받기');
+  opts.onStage?.('휴대폰 GPU 켜는 중…');
   const app = new mod.BrushApp();
-  await app.init();
+  await within(app.init(), 60000, '휴대폰 GPU 켜기');
+  opts.onStage?.('학습 시작하는 중… (사진 읽기)');
   const url = URL.createObjectURL(new Blob([zip as BlobPart], { type: 'application/zip' }));
   // 학습 중 화면 꺼짐 방지
   const wake = await (navigator as Navigator & { wakeLock?: { request(t: string): Promise<{ release(): Promise<void> }> } })
@@ -65,7 +95,7 @@ export async function trainInApp(
     let step = 0, nextPreview = 100;
     for (;;) {
       if (opts.isCancelled()) throw new Error('취소했어요');
-      const msgs = await training.trainSteps(20);
+      const msgs = await (step === 0 ? within(training.trainSteps(20), 180000, '첫 학습 단계') : training.trainSteps(20));
       if (!msgs.length) break;
       let psnr: number | undefined;
       for (const m of msgs) {

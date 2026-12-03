@@ -11,7 +11,7 @@ import {
 } from './lib/splatJob';
 import { cropBodyPly, cropSplatPly } from './lib/splatImport';
 import type { TryOnConfig } from './lib/tryon';
-import { inAppTrainingProblem, trainInApp, type TrainProgress } from './lib/brushTrainer';
+import { inAppTrainingProblem, loadBrush, trainInApp, type TrainProgress } from './lib/brushTrainer';
 import BodyScan, { type BodyFrame } from './components/BodyScan';
 import { bodyCropMeta, buildBodyDataset, processBodyScan, type BodyScanData } from './lib/bodyScan';
 
@@ -164,8 +164,9 @@ export default function App() {
           });
         })()
         : await (async () => {
-          setTraining({ title, p: { step: 0, total: iters, elapsedMs: 0 } });
+          setTraining({ title: `${title} · 휴대폰 학습기 준비 중` });
           return trainInApp(zip, {
+            onStage: (m) => setTraining({ title: `${title} · ${m}` }),
             iters, maxRes: 640, isCancelled: () => cancelTrain.current, onProgress: (p) => setTraining({ title, p }),
             // 만들어지는 중인 얼굴을 바로 보여줌 (몇 분 만에 형태가 나오고 점점 선명해짐)
             onPreview: (ply) => { try { apply(ply); setShowSplat(true); setTab('avatar'); } catch { /* 무시 */ } },
@@ -311,6 +312,8 @@ export default function App() {
   const onScanDone = async (frames: CapturedFrame[]) => {
     setScanning(false);
     setProcessing('3D 얼굴 만드는 중…');
+    // 사진 정리하는 동안 휴대폰 학습기(37MB)를 미리 받아 둠
+    if (!serverReady && 'gpu' in navigator) loadBrush().catch(() => {});
     try {
       const r = await processScan(frames, (m) => setProcessing(m), 1280); // 실사 학습용: 촘촘한 각도 + 원본 해상도
       const next: Photos = {
