@@ -39,6 +39,12 @@ async function photoJoints(src: HTMLImageElement, W: number, H: number) {
   const [shL, shR] = side(11, 12), [elL, elR] = side(13, 14), [wrL, wrR] = side(15, 16);
   const [hpL, hpR] = side(23, 24), [knL, knR] = side(25, 26), [anL, anR] = side(27, 28);
   if (shR[0] - shL[0] < W * 0.05) return null; // 옆모습 등
+  // 잘못 찾은 관절(얼굴 잘린 사진에서 엉뚱한 곳)을 쓰면 옷이 반쪽만/한쪽 다리만 입혀짐 → 확실할 때만 사용
+  const vis = [11, 12, 23, 24, 25, 26, 27, 28].every((i) => (lm[i].visibility ?? 1) > 0.6);
+  const my = (a: P2, b: P2) => (a[1] + b[1]) / 2;
+  const ordered = my(shL, shR) < my(hpL, hpR) && my(hpL, hpR) < my(knL, knR) && my(knL, knR) < my(anL, anR);
+  const ratio = (shR[0] - shL[0]) / Math.max(1, hpR[0] - hpL[0]);
+  if (!vis || !ordered || ratio < 0.9 || ratio > 3) return null;
   return { shL, shR, elL, elR, wrL, wrR, hpL, hpR, knL, knR, anL, anR };
 }
 
@@ -90,8 +96,22 @@ export function loadWornGarment(item: ClothItem, body: BodyFrame): Promise<WornG
 }
 
 async function build(item: ClothItem, kind: WornGarment['kind'], body: BodyFrame): Promise<WornGarment> {
-  const piece = await loadImage(item.image);
+  // 옷 그림과 원본 속 위치(box)가 반드시 짝이 맞아야 함 → 원본이 있으면 원본에서 다시 찾아 같은 종류 조각을 씀
+  // (예전에 저장했거나 종류를 바꿔 저장한 옷은 그림과 위치가 어긋나 엉뚱한 곳에 입혀졌음)
+  let image = item.image;
+  let box = item.box;
+  if (item.source && !box) {
+    try {
+      const r = await analyzeGarment(item.source);
+      const want = kind === 'bottom' ? 'bottom' : 'top';
+      const same = r.pieces.find((x) => x.kind === want) ?? r.pieces.find((x) => x.kind === 'dress' && kind !== 'bottom');
+      if (same) { image = same.image; box = same.box; }
+    } catch { /* 그림만으로 입힘 */ }
+  }
+  const piece = await loadImage(image);
   const pw = piece.naturalWidth || piece.width, ph = piece.naturalHeight || piece.height;
+  // 저장된 box 가 이 그림 크기와 안 맞으면 버림
+  if (box && (box[0] < -4 || box[1] < -4 || box[0] + pw > box[2] + 8 || box[1] + ph > box[3] + 8)) box = undefined;
   const pc = document.createElement('canvas');
   pc.width = pw; pc.height = ph;
   const pctx = pc.getContext('2d', { willReadFrequently: true })!;
@@ -109,23 +129,32 @@ async function build(item: ClothItem, kind: WornGarment['kind'], body: BodyFrame
   const bpix = bctx.getImageData(0, 0, pw, ph).data;
 
   // 원본 사진에서 모델 관절 찾기
-  let box = item.box;
   let pj: Awaited<ReturnType<typeof photoJoints>> = null;
-  if (item.source) {
+  if (item.source && box) {
     try {
       const src = await loadImage(item.source);
-      const sw = src.naturalWidth || src.width, sh = src.naturalHeight || src.height;
-      if (!box) {
-        // 예전에 저장한 옷: 원본에서 다시 찾아 위치를 알아냄
-        const r = await analyzeGarment(item.source);
-        const same = r.pieces.find((x) => (x.kind === 'bottom') === (kind === 'bottom'));
-        box = same?.box;
-      }
-      if (box) pj = await photoJoints(src, box[2], box[3]);
-      void sw; void sh;
+      pj = await photoJoints(src, box[2], box[3]);
     } catch { pj = null; }
   }
-
+  // 하의: 두 다리가 갈라지는 줄(가랑이)의 바깥 폭 → 그 위쪽은 이 폭 안만 사용 (재킷 소매·셔츠 소매 끝·손 제거)
+  let legSpan: [number, number, number] | null = null; // [왼, 오, 가랑이 줄]
+  if (kind === 'bottom') {
+    for (let y = ph - 1; y >= 0 && !legSpan; y--) {
+      let a = -1, b = -1, segs = 0, on = false;
+      for (let x = 0; x < pw; x++) {
+        const v = pix[(y * pw + x) * 4 + 3] > 128;
+        if (v) { if (a < 0) a = x; b = x; if (!on) segs++; }
+        on = v;
+      }
+      if (segs < 2 && a >= 0 && y < ph * 0.6) {
+        // 바로 아래 줄(두 갈래)의 바깥 폭
+        let a2 = -1, b2 = -1;
+        const yy = Math.min(ph - 1, y + 2);
+        for (let x = 0; x < pw; x++) if (pix[(yy * pw + x) * 4 + 3] > 128) { if (a2 < 0) a2 = x; b2 = x; }
+        if (a2 >= 0) legSpan = [a2 - pw * 0.03, b2 + pw * 0.03, y];
+      }
+    }
+  }
   const B = bodyJoints(body);
   const H = body.H;
   // 결과 그림 = 아바타 정면 좌표 (x: -0.5H~0.5H, y: H~0)
@@ -140,7 +169,8 @@ async function build(item: ClothItem, kind: WornGarment['kind'], body: BodyFrame
     const x = Math.round(u - (box ? box[0] : 0)), y = Math.round(v - (box ? box[1] : 0));
     if (x < 0 || y < 0 || x >= pw || y >= ph) return;
     const i = (y * pw + x) * 4;
-    if (pix[i + 3] < 8) return;
+    if (pix[i + 3] < 150) return; // 반투명 가장자리 = 배경(흰 벽) 색이 섞여 하얗게 보임 → 버림
+    if (legSpan && y <= legSpan[2] && (x < legSpan[0] || x > legSpan[1])) return;
     for (let k = 0; k < 4; k++) { out.data[o + k] = pix[i + k]; outB.data[o + k] = bpix[i + k]; }
   };
 
@@ -274,6 +304,39 @@ async function build(item: ClothItem, kind: WornGarment['kind'], body: BodyFrame
         sample(u + ox0, v + oy0, (oy * OUT + ox) * 4);
       }
     }
+  }
+  // 사진 속 손·팔에 가려 비어 있던 옷 가장자리 메우기: 줄마다 옷 끝 색을 바깥으로 조금 늘림
+  // (몸 밖으로 나간 부분은 어차피 안 보임)
+  {
+    const D = Math.round((kind === 'bottom' ? 0.035 : 0.015) * OUT);
+    const armX = Math.abs(B.shL[0]) * 0.8 * m2px;
+    for (const d of [out, outB]) {
+      const a = d.data;
+      for (let oy = 0; oy < OUT; oy++) {
+        const r = oy * OUT * 4;
+        const fill = (from: number, to: number, src: number) => {
+          for (let x = from; x !== to; x += Math.sign(to - from)) {
+            if (kind !== 'bottom' && Math.abs(x - OUT / 2) > armX) break; // 상의는 팔 쪽으로 번지지 않게
+            const o = r + x * 4;
+            if (a[o + 3]) break;
+            a[o] = a[src]; a[o + 1] = a[src + 1]; a[o + 2] = a[src + 2]; a[o + 3] = a[src + 3];
+          }
+        };
+        for (let x = 1; x < OUT - 1; x++) {
+          const o = r + x * 4;
+          if (!a[o + 3]) continue;
+          if (!a[o - 4 + 3]) fill(x - 1, Math.max(-1, x - 1 - D), o);
+          if (!a[o + 4 + 3]) { fill(x + 1, Math.min(OUT, x + 1 + D), o); x += D; }
+        }
+      }
+    }
+  }
+  if (kind === 'bottom') {
+    // 하의는 허리선 위로 올라가지 않게 (사진 속 재킷 아랫단이 배·가슴에 그려지던 문제)
+    const waist = (B.hpL[1] + B.hpR[1]) / 2 + 0.075 * H;
+    const rows = Math.max(0, Math.min(OUT, Math.floor((rect[1] - waist) * m2px)));
+    out.data.fill(0, 0, rows * OUT * 4);
+    outB.data.fill(0, 0, rows * OUT * 4);
   }
   const tex = (d: ImageData) => {
     const c = document.createElement('canvas');
