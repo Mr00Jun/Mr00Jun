@@ -41,6 +41,11 @@ async function dl(space, p) {
     report.discover = (await r.json()).map((s) => ({ id: s.id, likes: s.likes, stage: s.runtime?.stage, hw: s.runtime?.hardware?.current, sdk: s.sdk }));
     const r2 = await fetch('https://huggingface.co/api/spaces?search=vton&sort=likes&direction=-1&limit=40&expand[]=runtime&expand[]=likes&expand[]=sdk');
     report.discover2 = (await r2.json()).map((s) => ({ id: s.id, likes: s.likes, stage: s.runtime?.stage, hw: s.runtime?.hardware?.current, sdk: s.sdk }));
+    report.discover3 = [];
+    for (const q of ['ootd', 'catvton', 'leffa', 'fashn', 'virtual-tryon', 'tryon', 'outfit']) {
+      const r3 = await fetch(`https://huggingface.co/api/spaces?search=${q}&sort=likes&direction=-1&limit=30&expand[]=runtime&expand[]=likes`);
+      for (const s of await r3.json()) if (s.runtime?.stage === 'RUNNING') report.discover3.push({ q, id: s.id, likes: s.likes, hw: s.runtime?.hardware?.current });
+    }
   } catch (e) { report.discoverErr = String(e); }
   if (!lower) {
     // 하의 예시: 옷 예시 중 파일 이름에 pants/lower 가 있는 것

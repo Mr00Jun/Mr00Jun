@@ -199,7 +199,8 @@ export async function tryOnHF(person: Blob, garment: Blob, category: TryOnCatego
         // '지금 바쁨' 이면 잠깐 기다렸다가 두 번 더
         for (let k = 0; ; k++) {
           try { return await runOne(mod, space, person, garment, cat, opts.token, onStatus, opts.onEvent); } catch (e) {
-            if (k >= 2 || !/busy|try again/i.test(String((e as Error)?.message ?? e))) throw e;
+            const em = String((e as Error)?.message ?? e);
+            if (k >= 2 || quotaMsg(em) || !/busy/i.test(em)) throw e;
             onStatus(`${NICE[space] ?? space} 서버가 바빠요 · 잠시 후 다시`);
             await new Promise((r) => setTimeout(r, 12000));
           }
