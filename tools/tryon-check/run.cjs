@@ -27,6 +27,11 @@ async function dl(space, p) {
   const cloth = idm.find((p) => /example\/cloth\//.test(p));
   const fashn = await tree('fashn-ai/fashn-vton-1.5').catch(() => []);
   report.files.fashn = fashn.slice(0, 60);
+  const leffa = await tree('franciszzj/Leffa').catch(() => []);
+  report.files.leffa = leffa.slice(0, 80);
+  const lowerL = leffa.find((p) => /garment|ref|cloth/i.test(p) && /lower|pant|trouser|jean|skirt|short|dress_code.*lower/i.test(p));
+  const personFull = leffa.find((p) => /person|src|human/i.test(p) && /dress_code|full|lower/i.test(p)) ?? leffa.find((p) => /person|src|human/i.test(p));
+  report.inputs.lowerL = lowerL; report.inputs.personFull = personFull;
   const lowerF = fashn.find((p) => /pant|trouser|jean|bottom|skirt|short/i.test(p));
   const lower = cat.find((p) => /lower/i.test(p) && /condition|cloth/i.test(p));
   report.inputs = { human, cloth, lower };
@@ -46,7 +51,9 @@ async function dl(space, p) {
   try {
     if (human) imgs.person = await dl('yisol/IDM-VTON', human);
     if (cloth) imgs.top = await dl('yisol/IDM-VTON', cloth);
-    if (lowerF) imgs.bottom = await dl('fashn-ai/fashn-vton-1.5', lowerF);
+    if (personFull) imgs.person2 = await dl('franciszzj/Leffa', personFull);
+    if (lowerL) imgs.bottom = await dl('franciszzj/Leffa', lowerL);
+    else if (lowerF) imgs.bottom = await dl('fashn-ai/fashn-vton-1.5', lowerF);
     else if (lower) imgs.bottom = await dl('zhengchong/CatVTON', lower);
     report.inputs.lowerF = lowerF;
   } catch (e) { report.dlErr = String(e); }
@@ -60,23 +67,23 @@ async function dl(space, p) {
   await p.waitForTimeout(1500);
   const extra = (process.env.EXTRA_SPACES || '').split(',').filter(Boolean).map((s) => ['tops', 'top', s]);
   const cases = [...extra,
-    ['tops', 'top', 'fashn-ai/fashn-vton-1.5'], ['tops', 'top', 'Nymbo/Virtual-Try-On'], ['tops', 'top', 'tonyassi/fashion-try-on'],
-    ['tops', 'top', 'yisol/IDM-VTON'], ['tops', 'top', 'franciszzj/Leffa'], ['tops', 'top', 'Kwai-Kolors/Kolors-Virtual-Try-On'], ['tops', 'top', 'zhengchong/CatVTON'],
+    ['tops', 'top', 'fashn-ai/fashn-vton-1.5'], ['tops', 'top', 'franciszzj/Leffa'],
     ['bottoms', 'bottom', 'fashn-ai/fashn-vton-1.5'], ['bottoms', 'bottom', 'franciszzj/Leffa'], ['bottoms', 'bottom', 'zhengchong/CatVTON'],
   ];
   for (const [category, g, space] of cases) {
     if (!imgs.person || !imgs[g]) { report.runs.push({ space, category, error: 'no input' }); continue; }
     const t0 = Date.now();
-    const r = await p.evaluate(async ({ category, g, space }) => {
+    const r = await p.evaluate(async ({ category, g, space, hasP2 }) => {
       const ev = [];
       const { tryOnHF } = await import('/src/lib/tryonHF.ts');
       const blob = async (n) => (await fetch(`/__${n}.jpg`)).blob();
+      const who = g === 'bottom' && hasP2 ? 'person2' : 'person';
       const st = [];
       try {
-        const url = await tryOnHF(await blob('person'), await blob(g), category, { only: [space], onStatus: (s) => st.push(s), onEvent: (sp, e) => ev.push(JSON.stringify(e).slice(0, 4000)) });
+        const url = await tryOnHF(await blob(who), await blob(g), category, { only: [space], onStatus: (s) => st.push(s), onEvent: (sp, e) => ev.push(JSON.stringify(e).slice(0, 4000)) });
         return { url, st, ev };
       } catch (e) { return { error: String(e.message || e), st, ev }; }
-    }, { category, g, space });
+    }, { category, g, space, hasP2: !!imgs.person2 });
     const rec = { space, category, sec: Math.round((Date.now() - t0) / 1000), status: r.st.slice(-5), error: r.error, events: r.ev };
     if (r.url) {
       const name = `out_${category}_${space.split('/')[1]}.${r.url.startsWith('data:image/png') ? 'png' : r.url.startsWith('data:image/webp') ? 'webp' : 'jpg'}`;

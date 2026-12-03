@@ -30,7 +30,7 @@ type Mod = { Client: { connect: (ref: string, o?: Record<string, unknown>) => Pr
 
 /** 상의/하의/원피스별로 시도할 서버 순서 */
 const SPACES: Record<'tops' | 'bottoms' | 'one-pieces', string[]> = {
-  tops: ['fashn-ai/fashn-vton-1.5', 'yisol/IDM-VTON', 'Nymbo/Virtual-Try-On', 'franciszzj/Leffa', 'Kwai-Kolors/Kolors-Virtual-Try-On', 'zhengchong/CatVTON'],
+  tops: ['yisol/IDM-VTON', 'Nymbo/Virtual-Try-On', 'fashn-ai/fashn-vton-1.5', 'franciszzj/Leffa', 'zhengchong/CatVTON'],
   bottoms: ['fashn-ai/fashn-vton-1.5', 'franciszzj/Leffa', 'zhengchong/CatVTON'],
   'one-pieces': ['fashn-ai/fashn-vton-1.5', 'franciszzj/Leffa', 'zhengchong/CatVTON'],
 };
@@ -89,7 +89,7 @@ export function buildInputs(params: Param[], person: unknown, personEditor: unkn
     if (/show_type|show type/.test(n)) return pick(ch, ['result only', 'result']) ?? p.parameter_default ?? 'result only';
     if (/garment_des|description|prompt|garment des/.test(n)) return cat === 'tops' ? 'a shirt' : cat === 'bottoms' ? 'pants' : 'an outfit';
     // 참/거짓 값 (서버에 따라 'True'/'False' 글자로 받기도 함)
-    const bool = (v: boolean) => (ch.length ? pick(ch, [String(v)]) ?? ch[0] : v);
+    const bool = (v: boolean) => (ch.length && !ch.every((c) => /^(true|false)$/i.test(c)) ? pick(ch, [String(v)]) ?? ch[0] : v);
     if (/is_checked_crop|crop/.test(n)) return bool(true); // 전신 사진 → 3:4 로 맞춰 자르고 다시 붙임
     if (/is_checked|auto.?mask|auto.?generated/.test(n)) return bool(true);
     if (/repaint|acceleration|randomize/.test(n)) return bool(false);
@@ -129,7 +129,14 @@ const quotaMsg = (m: string) => /quota|exceeded|gpu.*limit|zerogpu|too many|rate
 async function runOne(mod: Mod, space: string, person: Blob, garment: Blob, cat: 'tops' | 'bottoms' | 'one-pieces', token: string | undefined, onStatus: (s: string) => void, onEvent?: (space: string, ev: unknown) => void) {
   const nice = NICE[space] ?? space;
   onStatus(`${nice} 서버 연결 중`);
-  const app = await mod.Client.connect(space, token ? { hf_token: token } : {});
+  const connect = () => mod.Client.connect(space, token ? { hf_token: token } : {});
+  // 잠든 서버를 깨우는 중이면 처음 연결이 실패하기도 함 → 잠깐 뒤 한 번 더
+  const app = await connect().catch(async (e) => {
+    if (!/metadata|config|503|502/i.test(String((e as Error)?.message ?? e))) throw e;
+    onStatus(`${nice} 서버 깨우는 중`);
+    await new Promise((r) => setTimeout(r, 8000));
+    return connect();
+  });
   try {
     const api = (await app.view_api()) as ApiInfo;
     onEvent?.(space, { api });
