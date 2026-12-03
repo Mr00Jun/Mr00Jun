@@ -19,7 +19,6 @@
     "@mediapipe/tasks-vision": "^1.2.3",
     "@sparkjsdev/spark": "^2.4.0",
     "fflate": "^0.8.3",
-    "gradio-client-1": "npm:@gradio/client@^1.19.1",
     "onnxruntime-web": "^1.31.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
