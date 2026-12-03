@@ -27,6 +27,18 @@ async function dl(space, p) {
   const cloth = idm.find((p) => /example\/cloth\//.test(p));
   const lower = cat.find((p) => /lower/i.test(p) && /condition|cloth/i.test(p));
   report.inputs = { human, cloth, lower };
+  // 무료 피팅 Space 찾기: 인기순 + 지금 실행 중인지
+  try {
+    const r = await fetch('https://huggingface.co/api/spaces?search=try-on&sort=likes&direction=-1&limit=60&expand[]=runtime&expand[]=likes&expand[]=sdk');
+    report.discover = (await r.json()).map((s) => ({ id: s.id, likes: s.likes, stage: s.runtime?.stage, hw: s.runtime?.hardware?.current, sdk: s.sdk }));
+    const r2 = await fetch('https://huggingface.co/api/spaces?search=vton&sort=likes&direction=-1&limit=40&expand[]=runtime&expand[]=likes&expand[]=sdk');
+    report.discover2 = (await r2.json()).map((s) => ({ id: s.id, likes: s.likes, stage: s.runtime?.stage, hw: s.runtime?.hardware?.current, sdk: s.sdk }));
+  } catch (e) { report.discoverErr = String(e); }
+  if (!lower) {
+    // 하의 예시: 옷 예시 중 파일 이름에 pants/lower 가 있는 것
+    const any = cat.concat(idm).find((p) => /pant|trouser|lower|skirt/i.test(p));
+    report.inputs.lower2 = any;
+  }
   const imgs = {};
   try {
     if (human) imgs.person = await dl('yisol/IDM-VTON', human);
@@ -41,7 +53,8 @@ async function dl(space, p) {
   for (const [k, v] of Object.entries(imgs)) await p.route(`**/__${k}.jpg`, (r) => r.fulfill({ body: v, contentType: 'image/jpeg' }));
   await p.goto('http://localhost:5199/');
   await p.waitForTimeout(1500);
-  const cases = [
+  const extra = (process.env.EXTRA_SPACES || '').split(',').filter(Boolean).map((s) => ['tops', 'top', s]);
+  const cases = [...extra,
     ['tops', 'top', 'yisol/IDM-VTON'], ['tops', 'top', 'franciszzj/Leffa'], ['tops', 'top', 'Kwai-Kolors/Kolors-Virtual-Try-On'], ['tops', 'top', 'zhengchong/CatVTON'],
     ['bottoms', 'bottom', 'franciszzj/Leffa'], ['bottoms', 'bottom', 'zhengchong/CatVTON'],
   ];
@@ -49,15 +62,16 @@ async function dl(space, p) {
     if (!imgs.person || !imgs[g]) { report.runs.push({ space, category, error: 'no input' }); continue; }
     const t0 = Date.now();
     const r = await p.evaluate(async ({ category, g, space }) => {
+      const ev = [];
       const { tryOnHF } = await import('/src/lib/tryonHF.ts');
       const blob = async (n) => (await fetch(`/__${n}.jpg`)).blob();
       const st = [];
       try {
-        const url = await tryOnHF(await blob('person'), await blob(g), category, { only: [space], onStatus: (s) => st.push(s) });
-        return { url, st };
-      } catch (e) { return { error: String(e.message || e), st }; }
+        const url = await tryOnHF(await blob('person'), await blob(g), category, { only: [space], onStatus: (s) => st.push(s), onEvent: (sp, e) => ev.push(JSON.stringify(e).slice(0, 4000)) });
+        return { url, st, ev };
+      } catch (e) { return { error: String(e.message || e), st, ev }; }
     }, { category, g, space });
-    const rec = { space, category, sec: Math.round((Date.now() - t0) / 1000), status: r.st.slice(-5), error: r.error };
+    const rec = { space, category, sec: Math.round((Date.now() - t0) / 1000), status: r.st.slice(-5), error: r.error, events: r.ev };
     if (r.url) {
       const name = `out_${category}_${space.split('/')[1]}.${r.url.startsWith('data:image/png') ? 'png' : r.url.startsWith('data:image/webp') ? 'webp' : 'jpg'}`;
       fs.writeFileSync(path.join(OUT, name), Buffer.from(r.url.split(',')[1], 'base64'));

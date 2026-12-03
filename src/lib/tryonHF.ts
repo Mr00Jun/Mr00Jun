@@ -120,12 +120,13 @@ function resultUrl(data: unknown): string | null {
 
 const quotaMsg = (m: string) => /quota|exceeded|gpu.*limit|zerogpu|too many|rate/i.test(m);
 
-async function runOne(mod: Mod, space: string, person: Blob, garment: Blob, cat: 'tops' | 'bottoms' | 'one-pieces', token: string | undefined, onStatus: (s: string) => void) {
+async function runOne(mod: Mod, space: string, person: Blob, garment: Blob, cat: 'tops' | 'bottoms' | 'one-pieces', token: string | undefined, onStatus: (s: string) => void, onEvent?: (space: string, ev: unknown) => void) {
   const nice = NICE[space] ?? space;
   onStatus(`${nice} 서버 연결 중`);
   const app = await mod.Client.connect(space, token ? { hf_token: token } : {});
   try {
     const api = (await app.view_api()) as ApiInfo;
+    onEvent?.(space, { api });
     const ep = findEndpoint(api);
     if (!ep) throw new Error(`${nice}: 입어보기 기능을 찾지 못함`);
     const pFile = mod.handle_file(person), gFile = mod.handle_file(garment);
@@ -133,6 +134,7 @@ async function runOne(mod: Mod, space: string, person: Blob, garment: Blob, cat:
     const inputs = buildInputs(api.named_endpoints[ep].parameters, pFile, editor, gFile, cat);
     const job = app.submit(ep, inputs);
     for await (const msg of job) {
+      onEvent?.(space, msg);
       if (msg.type === 'status') {
         if (msg.stage === 'error') throw new Error(msg.message || `${nice} 처리 실패`);
         if (msg.position != null && msg.position > 0) onStatus(`${nice} 대기 중 · 앞에 ${msg.position}명${msg.eta ? ` · 약 ${Math.ceil(msg.eta)}초` : ''}`);
@@ -157,7 +159,7 @@ async function runOne(mod: Mod, space: string, person: Blob, garment: Blob, cat:
  * person: 내 전신 사진, garment: 옷 (배경 지운 옷 그림이면 흰 배경에 얹어서 보냄)
  * 성공하면 결과 사진(dataURL), 모두 실패하면 이유를 모아 에러
  */
-export async function tryOnHF(person: Blob, garment: Blob, category: TryOnCategory, opts: { token?: string; onStatus?: (s: string) => void; only?: string[] } = {}) {
+export async function tryOnHF(person: Blob, garment: Blob, category: TryOnCategory, opts: { token?: string; onStatus?: (s: string) => void; only?: string[]; onEvent?: (space: string, ev: unknown) => void } = {}) {
   const cat = category === 'auto' ? 'one-pieces' : category;
   const onStatus = opts.onStatus ?? (() => {});
   const clients = await loadClients();
@@ -166,7 +168,7 @@ export async function tryOnHF(person: Blob, garment: Blob, category: TryOnCatego
   for (const space of opts.only ?? SPACES[cat]) {
     for (const mod of clients) {
       try {
-        return await runOne(mod, space, person, garment, cat, opts.token, onStatus);
+        return await runOne(mod, space, person, garment, cat, opts.token, onStatus, opts.onEvent);
       } catch (e) {
         const m = String((e as Error)?.message ?? e);
         console.warn('[tryonHF]', space, m);
