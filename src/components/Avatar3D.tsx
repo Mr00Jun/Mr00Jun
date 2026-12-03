@@ -9,7 +9,8 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { sampleHairColor } from '../lib/image';
 import { buildHead, type HeadResult } from '../avatar/buildHead';
 import { composeHeadTexture } from '../lib/image';
-import { SPLAT_ORIGIN } from '../lib/splatJob';
+import { SPLAT_ORIGIN, datasetMeta } from '../lib/splatJob';
+import { fillBackOfHead } from '../lib/splatImport';
 import { computeFaceMetrics } from '../lib/faceMetrics';
 import type { BodyScanData } from '../lib/bodyScan';
 import type { AvatarStyle, Photos, Profile } from '../lib/types';
@@ -300,7 +301,8 @@ export default function Avatar3D({ profile, photos, style, autoRotate, viewRef, 
           try {
             const { SparkRenderer, SplatMesh, SplatFileType } = await import('@sparkjsdev/spark');
             if (!ctx.spark) { ctx.spark = new SparkRenderer({ renderer: ctx.renderer }); ctx.scene.add(ctx.spark); }
-            const m = new SplatMesh({ fileBytes: splatHead.slice(0), fileType: SplatFileType.PLY });
+            // 영상에 안 찍힌 뒤통수를 머리카락 색으로 채움
+            const m = new SplatMesh({ fileBytes: fillBackOfHead(splatHead.slice(0), datasetMeta(lm).chinY), fileType: SplatFileType.PLY });
             await m.initialized;
             splat = m;
           } catch (e) {
@@ -382,7 +384,7 @@ export default function Avatar3D({ profile, photos, style, autoRotate, viewRef, 
         const O = SPLAT_ORIGIN;
         const origin = [bodyScan.center[0], bodyScan.floorY, bodyScan.center[1]];
         const pb = [0, 1, 2].map((d) => (k * O[d] + T[d] - origin[d]) * mpu);
-        const head = new SplatMesh({ fileBytes: splatHead.slice(0), fileType: SplatFileType.PLY });
+        const head = new SplatMesh({ fileBytes: fillBackOfHead(splatHead.slice(0), datasetMeta(lm).chinY), fileType: SplatFileType.PLY });
         await head.initialized;
         if (cancelled) return;
         head.quaternion.copy(body.quaternion);

@@ -45,7 +45,11 @@ export function computeFaceMetrics(landmarks: number[], gender: Gender): FaceMet
   const fromIpd = IPD_MM[gender] / ipdUnits;
   // 두 추정의 가중 평균 (홍채 쪽 개인차가 더 작아 가중치 높게)
   const agree = Math.abs(fromIris - fromIpd) / ((fromIris + fromIpd) / 2);
-  const mmPerUnit = agree < 0.25 ? fromIris * 0.7 + fromIpd * 0.3 : fromIris;
+  const measured = agree < 0.25 ? fromIris * 0.7 + fromIpd * 0.3 : fromIris;
+  // 셀카 영상의 홍채는 몇 픽셀뿐이라 흔들림이 큼 → 성인 평균 머리둘레 쪽으로 절반쯤 당겨서 안정화
+  const circAt = (k: number) => ellipsePerimeter((d3(landmarks, 234, 454) * k) / HEAD_TO_FACE / 2, ((d3(landmarks, 234, 454) * k) / HEAD_TO_FACE) * 1.27 / 2) * 1.04;
+  const pull = Math.min(1.12, Math.max(0.92, 1 + 0.6 * ((gender === 'female' ? 555 : 575) / circAt(measured) - 1)));
+  const mmPerUnit = measured * pull;
   const faceWidthMm = d3(landmarks, 234, 454) * mmPerUnit;
   const faceLengthMm = d3(landmarks, 10, 152) * mmPerUnit;
   // 머리 폭 ≈ 얼굴 폭(234-454, 귀 앞 안쪽) / 0.9, 머리 길이(앞뒤) ≈ 폭 × 1.27 (성인 평균 두형지수 약 0.79)
