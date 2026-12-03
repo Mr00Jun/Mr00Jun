@@ -40,6 +40,8 @@ export interface AvatarParts {
   isAnny?: boolean;
   /** Anny: 몸 메시와 얼굴을 입히기 전 원래 정점 (얼굴을 바꿀 때마다 여기서 다시 계산) */
   anny?: { mesh: THREE.Mesh; base: Float32Array; index: Uint16Array; uv: Float32Array; joints: Record<string, THREE.Vector3> };
+  /** 옷 입히기 (Anny 체형만) */
+  setGarments?: (list: import('./annyAvatar').WornGarment[]) => void;
 }
 
 import { bmiOf } from './bodyMath';

@@ -11,6 +11,7 @@ import {
 } from './lib/splatJob';
 import { cropBodyPly, cropSplatPly } from './lib/splatImport';
 import type { TryOnConfig } from './lib/tryon';
+import { wearKind } from './lib/garmentWear';
 import { inAppTrainingProblem, loadBrush, trainInApp, type TrainProgress } from './lib/brushTrainer';
 import BodyScan, { type BodyFrame } from './components/BodyScan';
 import { bodyCropMeta, buildBodyDataset, processBodyScan, type BodyScanData } from './lib/bodyScan';
@@ -58,6 +59,8 @@ export default function App() {
   const [bodySplat, setBodySplat] = useState<ArrayBuffer | null>(null);
   const [bodyMsg, setBodyMsg] = useState<string | null>(null);
   const [looks, setLooks] = useState<Look[]>([]);
+  /** 아바타에 입힌 옷 id (상의/원피스 1개 + 하의 1개) */
+  const [wearing, setWearing] = useState<string[]>([]);
   const [training, setTraining] = useState<{ title: string; p?: TrainProgress; error?: string; done?: boolean } | null>(null);
   const cancelTrain = useRef(false);
   const [myPhoto, setMyPhoto] = useState<string | null>(null);
@@ -98,6 +101,8 @@ export default function App() {
       if (bsp) setBodySplat(bsp);
       const [lk, mp, tc] = await Promise.all([dbGet<Look[]>('looks'), dbGet<string>('myPhoto'), dbGet<TryOnConfig>('tryCfg')]);
       if (lk) setLooks(lk);
+      const wr = await dbGet<string[]>('wearing');
+      if (wr) setWearing(wr);
       if (mp) setMyPhoto(mp);
       if (tc) setTryCfg({ provider: 'server', serverUrl: tc.serverUrl ?? '', serverKey: tc.serverKey ?? '' }); // 예전 유료(FASHN) 설정은 버림
       const fromColab = serverFromHash();
@@ -128,6 +133,7 @@ export default function App() {
   useEffect(() => { if (loaded) dbSet('bodyScan', bodyScan); }, [bodyScan, loaded]);
   useEffect(() => { if (loaded) dbSet('bodySplat', bodySplat); }, [bodySplat, loaded]);
   useEffect(() => { if (loaded) dbSet('looks', looks); }, [looks, loaded]);
+  useEffect(() => { if (loaded) dbSet('wearing', wearing); }, [wearing, loaded]);
   useEffect(() => { if (loaded) dbSet('myPhoto', myPhoto); }, [myPhoto, loaded]);
   useEffect(() => { if (loaded) dbSet('tryCfg', tryCfg); }, [tryCfg, loaded]);
   // 내 전신 사진 기본값: 전신 스캔의 정면 프레임 → 전신 사진
@@ -478,7 +484,8 @@ export default function App() {
           <div className="avatar-page">
             <div className="stage">
               <Avatar3D profile={profile} photos={photos} style={style} viewRef={viewRef} splatHead={showSplat ? splatHead : null}
-                bodySplat={showSplat ? bodySplat : null} bodyScan={bodyScan} />
+                bodySplat={showSplat ? bodySplat : null} bodyScan={bodyScan}
+                wearing={wearing.map((id) => closet.find((c) => c.id === id)).filter((c): c is ClothItem => !!c)} />
               <div className="view-btns">
                 {([['front', '정면'], ['side', '옆'], ['back', '뒤'], ['face', '얼굴']] as const).map(([k, l]) => (
                   <button key={k} className={view === k ? 'on' : ''} onClick={() => { setView(k); viewRef.current?.(k); }}>{l}</button>
@@ -491,6 +498,11 @@ export default function App() {
                     얼굴 3D 아직 없음 · 눌러서 만들기
                   </button>
                 )}
+                {wearing.map((id) => closet.find((c) => c.id === id)).filter(Boolean).map((c) => (
+                  <button key={c!.id} className="chip-status toggle wear-chip" onClick={() => setWearing(wearing.filter((x) => x !== c!.id))}>
+                    <img className="chip-face" src={c!.image} alt="" /> {c!.name} 벗기 ✕
+                  </button>
+                ))}
                 {training && !training.done && !training.error && <span className="chip-status">내 얼굴 3D 만드는 중 · 점점 선명해져요</span>}
                 {(splatHead || bodySplat) && (
                   <button className={`chip-status toggle ${showSplat ? 'on' : ''}`} onClick={() => setShowSplat(!showSplat)}>
@@ -567,6 +579,21 @@ export default function App() {
             bodyScan={bodyScan}
             onDressedDataset={(zip, label) => runInApp(`${label} 입은 실사 3D`, async () => zip, 4000, (ply) => applyBodyPly(ply, `${label} 입은 실사 3D`))}
             onShowLooks={() => setTab('looks')}
+            onWear={(it) => {
+              const k = wearKind(it.category);
+              if (!k) { alert('신발·액세서리는 아직 입힐 수 없어요.'); return; }
+              // 같은 자리 옷은 바꿔 입기 (원피스는 상의·하의 자리를 모두 차지)
+              const keep = wearing.filter((id) => {
+                const o = closet.find((c) => c.id === id);
+                const ok = o && wearKind(o.category);
+                if (!ok) return false;
+                if (k === 'dress' || ok === 'dress') return false;
+                return ok !== k;
+              });
+              setWearing([...keep, it.id]);
+              setTab('avatar');
+              setView('front'); setTimeout(() => viewRef.current?.('front'), 50);
+            }}
             onOpenSettings={() => { setTab('me'); setTimeout(() => document.getElementById('tryon-settings')?.scrollIntoView({ behavior: 'smooth' }), 100); }} />
         )}
 

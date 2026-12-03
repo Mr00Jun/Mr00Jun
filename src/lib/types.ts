@@ -82,6 +82,8 @@ export interface ClothItem {
   createdAt: number;
   /** 원본 쇼핑몰 사진 (실사 입어보기에 그대로 사용 — 모델 착용 사진이 결과가 가장 좋음) */
   source?: string;
+  /** 원본 사진 안에서 옷 PNG 위치 [왼쪽, 위, 원본 폭, 원본 높이] (아바타에 입힐 때 사용) */
+  box?: [number, number, number, number];
 }
 
 /** 실사 입어보기 결과 */

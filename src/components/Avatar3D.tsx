@@ -11,6 +11,8 @@ import { buildHead, type HeadResult } from '../avatar/buildHead';
 import { composeHeadTexture } from '../lib/image';
 import { SPLAT_ORIGIN, datasetMeta } from '../lib/splatJob';
 import { fillBackOfHead } from '../lib/splatImport';
+import { loadWornGarment } from '../lib/garmentWear';
+import type { ClothItem } from '../lib/types';
 import { computeFaceMetrics } from '../lib/faceMetrics';
 import type { BodyScanData } from '../lib/bodyScan';
 import type { AvatarStyle, Photos, Profile } from '../lib/types';
@@ -27,6 +29,8 @@ interface Props {
   /** 전신 실사 (.ply, 몸 데이터셋 좌표) + 전신 스캔 정보. 있으면 마네킹 대신 표시 */
   bodySplat?: ArrayBuffer | null;
   bodyScan?: BodyScanData | null;
+  /** 입은 옷 (옷장에서 고른 것) */
+  wearing?: ClothItem[];
 }
 
 export type AvatarView = 'front' | 'side' | 'back' | 'face';
@@ -60,7 +64,7 @@ function flyTo(ctx: Ctx, view: AvatarView) {
 }
 
 /** three.js 씬: 아바타를 마우스/터치로 돌려볼 수 있음 */
-export default function Avatar3D({ profile, photos, style, autoRotate, viewRef, splatHead, bodySplat, bodyScan }: Props) {
+export default function Avatar3D({ profile, photos, style, autoRotate, viewRef, splatHead, bodySplat, bodyScan, wearing }: Props) {
   const mountRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<Ctx | null>(null);
   const [avatarVersion, setAvatarVersion] = useState(0);
@@ -188,6 +192,21 @@ export default function Avatar3D({ profile, photos, style, autoRotate, viewRef, 
     ctx.headY = H * 0.93;
     setAvatarVersion((v) => v + 1);
   }, [profile.heightCm, profile.weightKg, profile.bodyType, profile.gender, JSON.stringify(profile.measure ?? {}), anny]);
+
+  // 옷 입히기 (서버 없이 바로)
+  const wearKey = (wearing ?? []).map((w) => w.id).join(',');
+  useEffect(() => {
+    const a = sceneRef.current?.avatar;
+    if (!a?.setGarments) return;
+    let cancelled = false;
+    const J = a.anny?.joints;
+    if (!J) return;
+    const body = { joints: J, H: profile.heightCm / 100, bmi: profile.weightKg / (profile.heightCm / 100) ** 2 };
+    Promise.all((wearing ?? []).map((w) => loadWornGarment(w, body).catch((e) => { console.warn('옷 입히기 실패', e); return null; }))).then((gs) => {
+      if (!cancelled) a.setGarments!(gs.filter((g): g is NonNullable<typeof g> => !!g));
+    });
+    return () => { cancelled = true; };
+  }, [wearKey, avatarVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!viewRef) return;

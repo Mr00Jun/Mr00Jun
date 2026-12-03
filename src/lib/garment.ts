@@ -19,6 +19,8 @@ export interface GarmentPiece {
   anchorPx: number;
   w: number;
   h: number;
+  /** 원본(축소본) 안에서 이 PNG 의 위치: [왼쪽, 위, 원본 폭, 원본 높이] */
+  box: [number, number, number, number];
 }
 
 let segPromise: Promise<ImageSegmenter> | null = null;
@@ -141,7 +143,7 @@ export async function analyzeGarment(src: string): Promise<{ pieces: GarmentPiec
     // 기준 폭
     const ar = Math.round(y0 + (y1 - y0) * anchorRowFrac);
     const e = extentAt(mask, W, ar) ?? [x0, x1];
-    pieces.push({ kind, image: c.toDataURL('image/png'), back: b.toDataURL('image/png'), anchorPx: e[1] - e[0] + 1, w: pw, h: ph });
+    pieces.push({ kind, image: c.toDataURL('image/png'), back: b.toDataURL('image/png'), anchorPx: e[1] - e[0] + 1, w: pw, h: ph, box: [x0 - 2, y0 - 2, W, H] });
   };
 
   let message: string;

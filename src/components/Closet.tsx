@@ -23,9 +23,11 @@ interface Props {
   bodyScan: BodyScanData | null;
   /** 옷 입힌 학습 데이터 → 앱 안에서 학습/적용. 불가능하면 false (→ zip 저장) */
   onDressedDataset?: (zip: Uint8Array, label: string) => Promise<boolean>;
+  /** 내 3D 아바타에 바로 입히기 (서버 없이) */
+  onWear?: (item: ClothItem) => void;
 }
 
-interface DraftPiece { image: string; name: string; category: ClothCategory; keep: boolean }
+interface DraftPiece { image: string; name: string; category: ClothCategory; keep: boolean; box?: [number, number, number, number] }
 
 const KIND_TO_CAT: Record<GarmentKind, ClothCategory> = { top: 'top', bottom: 'bottom', dress: 'dress' };
 const CAT_TO_TRYON: Partial<Record<ClothCategory, TryOnCategory>> = { top: 'tops', outer: 'tops', bottom: 'bottoms', dress: 'one-pieces' };
@@ -33,7 +35,7 @@ const uid = () => crypto.randomUUID?.() ?? String(Date.now() + Math.random());
 
 const VIEWS_3D = 12;
 
-export default function Closet({ mode, onShowLooks, items, onChange, looks, onLooksChange, myPhoto, onMyPhoto, tryCfg, onOpenSettings, bodyScan, onDressedDataset }: Props) {
+export default function Closet({ mode, onShowLooks, items, onChange, looks, onLooksChange, myPhoto, onMyPhoto, tryCfg, onOpenSettings, bodyScan, onDressedDataset, onWear }: Props) {
   const view = mode;
   const setView = (v: 'clothes' | 'looks') => { if (v === 'looks') onShowLooks(); };
   const [pickFor, setPickFor] = useState<ClothItem | null>(null);
@@ -56,6 +58,7 @@ export default function Closet({ mode, onShowLooks, items, onChange, looks, onLo
         message: r.message,
         pieces: r.pieces.map((p) => ({
           image: p.image,
+          box: p.box,
           keep: true,
           category: KIND_TO_CAT[p.kind],
           name: p.kind === 'top' ? '상의' : p.kind === 'bottom' ? '하의' : '원피스',
@@ -73,7 +76,7 @@ export default function Closet({ mode, onShowLooks, items, onChange, looks, onLo
     const now = Date.now();
     const added = draft.pieces.filter((p) => p.keep).map<ClothItem>((p) => ({
       id: uid(), name: p.name.trim() || CLOTH_CATEGORIES[p.category], category: p.category,
-      image: p.image, source: draft.source, createdAt: now,
+      image: p.image, source: draft.source, box: p.box, createdAt: now,
     }));
     onChange([...added, ...items]);
     setDraft(null);
@@ -228,9 +231,13 @@ export default function Closet({ mode, onShowLooks, items, onChange, looks, onLo
           <div className="sheet" onClick={(e) => e.stopPropagation()}>
             <div className="sheet-handle" />
             <b>{pickFor.name} 입어보기</b>
+            <button className="sheet-opt" onClick={() => { const it = pickFor; setPickFor(null); onWear?.(it); }}>
+              <span className="sheet-ic">🧍</span>
+              <span><b>내 아바타에 입히기</b><span className="muted small">바로 · 돌려 보며 확인 · 서버 필요 없음</span></span>
+            </button>
             <button className="sheet-opt" onClick={() => { const it = pickFor; setPickFor(null); fit(it); }}>
               <span className="sheet-ic">📸</span>
-              <span><b>사진으로</b><span className="muted small">내 사진에 입혀요 · 약 15초</span></span>
+              <span><b>사진으로 (실사)</b><span className="muted small">내 전신 사진에 입혀요 · 무료 GPU 필요 · 약 15초</span></span>
             </button>
             <button className="sheet-opt" onClick={() => {
               const it = pickFor; setPickFor(null);

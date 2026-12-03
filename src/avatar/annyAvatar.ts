@@ -101,7 +101,7 @@ export function buildAnnyAvatar(p: Profile, skin: string, underwear: string, bod
   group.add(bodyMesh);
 
   // ---- 속옷: 피부 위에 픽셀 단위로 매끈하게 그림 (삼각형 계단 없이) ----
-  const briefTop = J.pelvis.y + (female ? 0.03 : 0.036) * H;
+  const briefTop = briefTopFor(female, J.pelvis.y, H);
   const crotchY = Math.min(J['l-upper-leg'].y, J['r-upper-leg'].y) - 0.02 * H;
   const uni = {
     uwColor: { value: underwearMaterial.color }, // 색 변경이 바로 반영되도록 같은 Color 객체 공유
@@ -115,15 +115,45 @@ export function buildAnnyAvatar(p: Profile, skin: string, underwear: string, bod
     braHi: { value: apexY + 0.03 * H },
     braHalfW: { value: shoulderX * 0.86 },
   };
+  // ---- 옷 입히기 (쇼핑몰 사진에서 뽑은 옷을 몸 앞뒤에 투영) ----
+  const blank = new THREE.DataTexture(new Uint8Array(4), 1, 1);
+  blank.needsUpdate = true;
+  const gUni = {
+    gTex0: { value: blank as THREE.Texture }, gBack0: { value: blank as THREE.Texture }, gRect0: { value: new THREE.Vector4(0, 0, 1, 1) }, gOn0: { value: 0 },
+    gTex1: { value: blank as THREE.Texture }, gBack1: { value: blank as THREE.Texture }, gRect1: { value: new THREE.Vector4(0, 0, 1, 1) }, gOn1: { value: 0 },
+  };
+  const setGarments = (list: WornGarment[]) => {
+    for (const k of [0, 1] as const) {
+      const g = list.find((x) => (k === 0 ? x.kind !== 'bottom' : x.kind === 'bottom'));
+      const u = gUni as Record<string, { value: unknown }>;
+      if (!g) { u[`gOn${k}`].value = 0; continue; }
+      (u[`gRect${k}`].value as THREE.Vector4).set(...g.rect);
+      u[`gTex${k}`].value = g.front;
+      u[`gBack${k}`].value = g.back;
+      u[`gOn${k}`].value = 1;
+    }
+  };
+
   skinMaterial.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, uni);
+    Object.assign(sh.uniforms, uni, gUni);
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
-      .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWNrm;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWNrm = normalize(mat3(modelMatrix) * objectNormal);');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
 varying vec3 vWPos;
-uniform vec3 uwColor; uniform float uwTop, uwCrotch, uwLegCut, uwLegDrop, uwHalfW, braOn, braLo, braHi, braHalfW;`)
+uniform vec3 uwColor; uniform float uwTop, uwCrotch, uwLegCut, uwLegDrop, uwHalfW, braOn, braLo, braHi, braHalfW;
+varying vec3 vWNrm;
+uniform sampler2D gTex0, gBack0, gTex1, gBack1; uniform vec4 gRect0, gRect1; uniform float gOn0, gOn1;
+vec4 garmentAt(sampler2D fr, sampler2D bk, vec4 r) {
+  float u = (vWPos.x - r.x) / r.z, v = (r.y - vWPos.y) / r.w;
+  if (u < 0.0 || u > 1.0 || v < 0.0 || v > 1.0) return vec4(0.0);
+  // 앞쪽은 옷 사진, 뒤쪽은 같은 원단 (좌우 반전)
+  vec4 f = texture2D(fr, vec2(u, 1.0 - v)), b = texture2D(bk, vec2(1.0 - u, 1.0 - v));
+  float front = smoothstep(-0.25, 0.25, vWNrm.z);
+  return mix(b, f, front);
+}`)
       .replace('#include <map_fragment>', `#include <map_fragment>
 {
   float ax = abs(vWPos.x);
@@ -135,6 +165,9 @@ uniform vec3 uwColor; uniform float uwTop, uwCrotch, uwLegCut, uwLegDrop, uwHalf
   float bra = braOn * smoothstep(braLo - px, braLo + px, vWPos.y) * (1.0 - smoothstep(braHi - px, braHi + px, vWPos.y)) * step(ax, braHalfW);
   float m = max(brief, bra);
   diffuseColor.rgb = mix(diffuseColor.rgb, uwColor, m);
+  // 입힌 옷 (하의 먼저, 상의가 위로 덮음)
+  if (gOn1 > 0.5) { vec4 g = garmentAt(gTex1, gBack1, gRect1); diffuseColor.rgb = mix(diffuseColor.rgb, g.rgb, g.a); }
+  if (gOn0 > 0.5) { vec4 g = garmentAt(gTex0, gBack0, gRect0); diffuseColor.rgb = mix(diffuseColor.rgb, g.rgb, g.a); }
 }`);
   };
   skinMaterial.customProgramCacheKey = () => `anny-uw-${female ? 'f' : 'm'}`;
@@ -151,6 +184,18 @@ uniform vec3 uwColor; uniform float uwTop, uwCrotch, uwLegCut, uwLegDrop, uwHalf
     headAnchor: { chinY: J.neck.y + 0.02 * H, width: H * (female ? 0.09 : 0.094) },
     skinMaterial, headMaterial, underwearMaterial,
     isAnny: true,
+    setGarments,
     anny: { mesh: bodyMesh, base: basePositions, index: body.index, uv: body.uv, joints: J },
   } as AvatarParts;
+}
+
+function briefTopFor(female: boolean, pelvisY: number, H: number) { return pelvisY + (female ? 0.03 : 0.036) * H; }
+
+/** 아바타에 입힐 옷: 아바타 정면 좌표로 펼친 그림 (rect = [왼쪽 x, 위 y, 폭, 높이] 미터) */
+export interface WornGarment {
+  kind: 'top' | 'bottom' | 'dress';
+  front: THREE.Texture; back: THREE.Texture;
+  rect: [number, number, number, number];
+  /** 사진 속 모델 관절에 맞춰 입혔는지 */
+  fitted: boolean;
 }
