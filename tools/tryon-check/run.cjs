@@ -77,18 +77,18 @@ async function dl(space, p) {
   for (const [category, g, space] of cases) {
     if (!imgs.person || !imgs[g]) { report.runs.push({ space, category, error: 'no input' }); continue; }
     const t0 = Date.now();
-    const r = await p.evaluate(async ({ category, g, space, hasP2 }) => {
+    const r = await p.evaluate(async ({ category, g, space, hasP2, tok }) => {
       const ev = [];
       const { tryOnHF } = await import('/src/lib/tryonHF.ts');
       const blob = async (n) => (n === 'lastTop' ? (await fetch(window.__lastTop)).blob() : (await fetch(`/__${n}.jpg`)).blob());
       const who = g === 'bottom' && window.__lastTop ? 'lastTop' : 'person';
       const st = [];
       try {
-        const url = await tryOnHF(await blob(who), g === 'bottom' ? { cut: await blob(g), model: await blob(g) } : await blob(g), category, { only: space === 'auto' ? undefined : [space], onStatus: (s) => st.push(s), onEvent: (sp, e) => ev.push(JSON.stringify(e).slice(0, 4000)) });
+        const url = await tryOnHF(await blob(who), g === 'bottom' ? { cut: await blob(g), model: await blob(g) } : await blob(g), category, { only: space === 'auto' ? undefined : [space], token: tok || undefined, onStatus: (s) => st.push(s), onEvent: (sp, e) => ev.push(JSON.stringify(e).slice(0, 4000)) });
         if (g === 'top') window.__lastTop = url;
         return { url, st, ev };
       } catch (e) { return { error: String(e.message || e), st, ev }; }
-    }, { category, g, space, hasP2: !!imgs.person2 });
+    }, { category, g, space, hasP2: !!imgs.person2, tok: process.env.HF_TOKEN || '' });
     const rec = { space, category, sec: Math.round((Date.now() - t0) / 1000), status: r.st.slice(-5), error: r.error, events: r.ev };
     if (r.url) {
       const name = `out_${category}_${space.split('/').pop()}.${r.url.startsWith('data:image/png') ? 'png' : r.url.startsWith('data:image/webp') ? 'webp' : 'jpg'}`;

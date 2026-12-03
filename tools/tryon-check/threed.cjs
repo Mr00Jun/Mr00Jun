@@ -8,7 +8,8 @@ fs.mkdirSync(OUT, { recursive: true });
 const dl = async (space, p) => Buffer.from(await (await fetch(`https://huggingface.co/spaces/${space}/resolve/main/${p}`)).arrayBuffer());
 
 (async () => {
-  const rep = { runs: [] };
+  const TOKEN = process.env.HF_TOKEN || '';
+  const rep = { runs: [], hasToken: !!TOKEN };
   const person = await dl('zhengchong/CatVTON', 'resource/demo/example/person/men/model_5.png');
   const top = await dl('fashn-ai/fashn-vton-1.5', 'assets/examples/garment7.jpg');
   const b = await chromium.launch();
@@ -18,22 +19,23 @@ const dl = async (space, p) => Buffer.from(await (await fetch(`https://huggingfa
   await p.route('**/__top.jpg', (r) => r.fulfill({ body: top, contentType: 'image/jpeg' }));
   await p.goto('http://localhost:5199/');
   await p.waitForTimeout(1000);
-  const dressed = await p.evaluate(async () => {
+  const dressed = await p.evaluate(async (token) => {
     const { tryOnHF } = await import('/src/lib/tryonHF.ts');
     const bl = async (n) => (await fetch(`/__${n}.jpg`)).blob();
-    try { return await tryOnHF(await bl('person'), await bl('top'), 'tops'); } catch (e) { return 'ERR ' + e.message; }
-  });
+    try { return await tryOnHF(await bl('person'), await bl('top'), 'tops', { token: token || undefined }); } catch (e) { return 'ERR ' + e.message; }
+  }, TOKEN);
   if (dressed.startsWith('data:')) fs.writeFileSync(path.join(OUT, 'dressed.png'), Buffer.from(dressed.split(',')[1], 'base64'));
   rep.dressed = dressed.slice(0, 80);
   const spaces = (process.env.SPACES_3D || 'speridlabs/idol,Lingteng/LHMPP,fffiloni/PSHuman').split(',');
   for (const space of spaces) {
     const t0 = Date.now();
-    const r = await p.evaluate(async ({ space, img }) => {
+    const r = await p.evaluate(async ({ space, img, token }) => {
       const ev = [];
       try {
         const { Client, handle_file } = await (await import('/src/lib/tryonHF.ts')).gradioModule();
         const direct = `https://${space.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.hf.space`;
-        const app = await Client.connect(space).catch(() => Client.connect(direct));
+        const o = token ? { hf_token: token } : {};
+        const app = await Client.connect(space, o).catch(() => Client.connect(direct, o));
         const api = await app.view_api();
         const eps = api.named_endpoints;
         ev.push(JSON.stringify(Object.fromEntries(Object.entries(eps).map(([k, v]) => [k, v.parameters.map((x) => `${x.parameter_name}:${x.component}:${(x.python_type?.type || '').slice(0, 80)}:${JSON.stringify(x.parameter_default)}`)]))).slice(0, 3000));
@@ -61,7 +63,7 @@ const dl = async (space, p) => Buffer.from(await (await fetch(`https://huggingfa
         }
         return { ev, files };
       } catch (e) { return { ev, error: String(e.message || e) }; }
-    }, { space, img: dressed.startsWith('data:') ? dressed : '/__person.jpg' });
+    }, { space, img: dressed.startsWith('data:') ? dressed : '/__person.jpg', token: TOKEN });
     const rec = { space, sec: Math.round((Date.now() - t0) / 1000), error: r.error, ev: r.ev, files: [] };
     for (const f of r.files || []) {
       const name = `3d_${space.split('/')[1]}_${f.name}`.replace(/[^\w.\-]/g, '_');
