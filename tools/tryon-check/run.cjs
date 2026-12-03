@@ -52,11 +52,10 @@ async function dl(space, p) {
     if (human) imgs.person = await dl('yisol/IDM-VTON', human);
     if (cloth) imgs.top = await dl('yisol/IDM-VTON', cloth);
     imgs.person = await dl('zhengchong/CatVTON', 'resource/demo/example/person/men/model_5.png');
-    for (const f of fashn.filter((p) => /garment\d/.test(p))) fs.writeFileSync(path.join(OUT, 'in_f_' + path.basename(f)), await dl('fashn-ai/fashn-vton-1.5', f));
+    imgs.top = await dl('fashn-ai/fashn-vton-1.5', 'assets/examples/garment7.jpg');
+    imgs.bottom = await dl('fashn-ai/fashn-vton-1.5', 'assets/examples/garment4.webp');
     if (personFull) imgs.person2 = await dl('franciszzj/Leffa', personFull);
-    if (lowerL) imgs.bottom = await dl('franciszzj/Leffa', lowerL);
-    else if (lowerF) imgs.bottom = await dl('fashn-ai/fashn-vton-1.5', lowerF);
-    else if (lower) imgs.bottom = await dl('zhengchong/CatVTON', lower);
+
     report.inputs.lowerF = lowerF;
   } catch (e) { report.dlErr = String(e); }
   for (const [k, v] of Object.entries(imgs)) fs.writeFileSync(path.join(OUT, `in_${k}.jpg`), v);
@@ -68,10 +67,8 @@ async function dl(space, p) {
   await p.goto('http://localhost:5199/');
   await p.waitForTimeout(1500);
   const extra = (process.env.EXTRA_SPACES || '').split(',').filter(Boolean).map((s) => ['tops', 'top', s]);
-  const cases = [...extra,
-    ['tops', 'top', 'fashn-ai/fashn-vton-1.5'], ['tops', 'top', 'yisol/IDM-VTON'], ['tops', 'top', 'franciszzj/Leffa'],
-    ['bottoms', 'bottom', 'fashn-ai/fashn-vton-1.5'], ['bottoms', 'bottom', 'franciszzj/Leffa'], ['bottoms', 'bottom', 'zhengchong/CatVTON'],
-  ];
+  // 앱과 똑같이: 서버 순서대로 자동 시도 (space = 'auto')
+  const cases = [...extra, ['tops', 'top', 'auto'], ['bottoms', 'bottom', 'auto']];
   for (const [category, g, space] of cases) {
     if (!imgs.person || !imgs[g]) { report.runs.push({ space, category, error: 'no input' }); continue; }
     const t0 = Date.now();
@@ -79,16 +76,16 @@ async function dl(space, p) {
       const ev = [];
       const { tryOnHF } = await import('/src/lib/tryonHF.ts');
       const blob = async (n) => (await fetch(`/__${n}.jpg`)).blob();
-      const who = g === 'bottom' && hasP2 ? 'person2' : 'person';
+      const who = 'person';
       const st = [];
       try {
-        const url = await tryOnHF(await blob(who), await blob(g), category, { only: [space], onStatus: (s) => st.push(s), onEvent: (sp, e) => ev.push(JSON.stringify(e).slice(0, 4000)) });
+        const url = await tryOnHF(await blob(who), await blob(g), category, { only: space === 'auto' ? undefined : [space], onStatus: (s) => st.push(s), onEvent: (sp, e) => ev.push(JSON.stringify(e).slice(0, 4000)) });
         return { url, st, ev };
       } catch (e) { return { error: String(e.message || e), st, ev }; }
     }, { category, g, space, hasP2: !!imgs.person2 });
     const rec = { space, category, sec: Math.round((Date.now() - t0) / 1000), status: r.st.slice(-5), error: r.error, events: r.ev };
     if (r.url) {
-      const name = `out_${category}_${space.split('/')[1]}.${r.url.startsWith('data:image/png') ? 'png' : r.url.startsWith('data:image/webp') ? 'webp' : 'jpg'}`;
+      const name = `out_${category}_${space.split('/').pop()}.${r.url.startsWith('data:image/png') ? 'png' : r.url.startsWith('data:image/webp') ? 'webp' : 'jpg'}`;
       fs.writeFileSync(path.join(OUT, name), Buffer.from(r.url.split(',')[1], 'base64'));
       rec.file = name;
     }
