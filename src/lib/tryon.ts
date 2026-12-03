@@ -1,8 +1,9 @@
 /**
  * 실사 가상 피팅: 내 전신 사진 + 쇼핑몰 옷 사진 → 내가 그 옷을 입은 사진
  *
- * 엔진: 내 GPU 서버(server/)의 /tryon — 무료 공개 모델 FASHN VTON v1.5 (Apache-2.0) 를 직접 실행
- * (유료 API 는 사용하지 않음)
+ * 엔진 (모두 무료, 유료 API 사용 안 함):
+ *  - 기본: Hugging Face 무료 공개 서버 (IDM-VTON / Leffa / Kolors / CatVTON) — 설정 없이 바로
+ *  - 선택: 내 GPU 서버(Colab, server/)의 /tryon — FASHN VTON v1.5
  */
 export type TryOnCategory = 'auto' | 'tops' | 'bottoms' | 'one-pieces';
 
@@ -10,11 +11,15 @@ export interface TryOnConfig {
   provider: 'server';
   serverUrl: string;
   serverKey: string;
+  /** Hugging Face 무료 계정 토큰 (선택: 넣으면 무료 사용량이 늘어남) */
+  hfToken?: string;
 }
 
 export interface TryOnRequest {
   person: string; // 내 전신 사진 dataURL
   garment: string; // 옷 사진 dataURL (모델 착용 사진 OK)
+  /** 배경을 지운 옷 그림 (있으면 Hugging Face 모델엔 이걸 흰 배경에 얹어 보냄) */
+  garmentCut?: string;
   category: TryOnCategory;
   onStatus?: (msg: string) => void;
 }
@@ -63,10 +68,26 @@ async function viaServer(cfg: TryOnConfig, req: TryOnRequest): Promise<string> {
   throw new Error('시간이 너무 오래 걸려요.');
 }
 
-export function tryOnReady(cfg: TryOnConfig) {
-  return !!(cfg.serverUrl && cfg.serverKey);
+const hasServer = (cfg: TryOnConfig) => !!(cfg.serverUrl && cfg.serverKey);
+
+/** Hugging Face 무료 서버를 기본으로 쓰므로 항상 가능 */
+export function tryOnReady(_cfg: TryOnConfig) {
+  return true;
 }
 
-export function tryOn(cfg: TryOnConfig, req: TryOnRequest): Promise<string> {
-  return viaServer(cfg, req);
+async function viaHF(cfg: TryOnConfig, req: TryOnRequest): Promise<string> {
+  const { tryOnHF } = await import('./tryonHF');
+  const toBlob = async (d: string) => (await fetch(await compact(d))).blob();
+  req.onStatus?.('사진 준비 중');
+  return tryOnHF(await toBlob(req.person), await toBlob(req.garmentCut ?? req.garment), req.category, { token: cfg.hfToken || undefined, onStatus: req.onStatus });
+}
+
+export async function tryOn(cfg: TryOnConfig, req: TryOnRequest): Promise<string> {
+  if (hasServer(cfg)) {
+    try { return await viaServer(cfg, req); } catch (e) {
+      req.onStatus?.('내 서버 실패 → 무료 서버로');
+      console.warn('[tryon] server failed', e);
+    }
+  }
+  return viaHF(cfg, req);
 }

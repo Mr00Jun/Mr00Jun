@@ -1,0 +1,183 @@
+/**
+ * 실사 가상 피팅 — Hugging Face 무료 공개 서버(Space)를 휴대폰 브라우저에서 바로 호출
+ *
+ * 모델 (모두 무료 공개):
+ *  - Leffa        : 상의 / 하의 / 원피스
+ *  - IDM-VTON     : 상의 (가장 자연스러운 편)
+ *  - Kolors Try-On: 상의
+ *  - CatVTON      : 상의 / 하의 / 전체
+ * 한 곳이 바쁘거나 무료 사용량이 끝나면 다음 곳으로 자동으로 넘어감.
+ * 각 서버의 입력 이름은 서버가 알려주는 API 목록(view_api)을 읽어 맞춰 채움 → 서버가 조금 바뀌어도 동작.
+ */
+import type { TryOnCategory } from './tryon';
+
+interface Param {
+  label?: string;
+  parameter_name?: string;
+  parameter_default?: unknown;
+  parameter_has_default?: boolean;
+  type?: string;
+  component?: string;
+  python_type?: { type?: string };
+}
+interface ApiInfo { named_endpoints: Record<string, { parameters: Param[]; returns: Param[] }> }
+interface GClient {
+  view_api: () => Promise<unknown>;
+  submit: (ep: string, data: unknown[]) => AsyncIterable<{ type: string; stage?: string; message?: string; position?: number; eta?: number; data?: unknown }>;
+  close?: () => void;
+}
+type Mod = { Client: { connect: (ref: string, o?: Record<string, unknown>) => Promise<GClient> }; handle_file: (b: Blob) => unknown };
+
+/** 상의/하의/원피스별로 시도할 서버 순서 */
+const SPACES: Record<'tops' | 'bottoms' | 'one-pieces', string[]> = {
+  tops: ['yisol/IDM-VTON', 'franciszzj/Leffa', 'Kwai-Kolors/Kolors-Virtual-Try-On', 'zhengchong/CatVTON'],
+  bottoms: ['franciszzj/Leffa', 'zhengchong/CatVTON'],
+  'one-pieces': ['franciszzj/Leffa', 'zhengchong/CatVTON'],
+};
+const NICE: Record<string, string> = {
+  'yisol/IDM-VTON': 'IDM-VTON', 'franciszzj/Leffa': 'Leffa', 'Kwai-Kolors/Kolors-Virtual-Try-On': 'Kolors', 'zhengchong/CatVTON': 'CatVTON',
+};
+/** 엔드포인트 이름 우선순위 */
+const PREFER = ['/tryon', '/leffa_predict_vt', '/submit_function', '/predict', '/process'];
+
+let mods: Promise<Mod[]> | null = null;
+/** 새 클라이언트 → 안 되면 예전 클라이언트 (서버의 Gradio 버전이 제각각이라) */
+function loadClients() {
+  if (!mods) {
+    mods = Promise.all([
+      import('@gradio/client').then((m) => m as unknown as Mod).catch(() => null),
+      import('gradio-client-1').then((m) => m as unknown as Mod).catch(() => null),
+    ]).then((l) => l.filter(Boolean) as Mod[]);
+  }
+  return mods;
+}
+
+const literals = (p: Param) => {
+  const t = p.python_type?.type ?? p.type ?? '';
+  const m = t.match(/Literal\[(.*)\]/);
+  return m ? [...m[1].matchAll(/'([^']*)'|"([^"]*)"/g)].map((x) => x[1] ?? x[2]) : [];
+};
+const nameOf = (p: Param) => `${p.parameter_name ?? ''} ${p.label ?? ''}`.toLowerCase();
+const isImage = (p: Param) => /image|editor/i.test(p.component ?? '') || /filepath|imagedata|dict\(background/i.test(p.python_type?.type ?? '');
+const isEditor = (p: Param) => /editor/i.test(p.component ?? '') || /background/i.test(p.python_type?.type ?? '');
+
+function pick(choices: string[], wants: string[]) {
+  for (const w of wants) { const c = choices.find((x) => x.toLowerCase() === w); if (c) return c; }
+  for (const w of wants) { const c = choices.find((x) => x.toLowerCase().includes(w)); if (c) return c; }
+  return undefined;
+}
+
+/** 서버의 입력 목록에 맞춰 값 채우기 */
+export function buildInputs(params: Param[], person: unknown, personEditor: unknown, garment: unknown, cat: 'tops' | 'bottoms' | 'one-pieces') {
+  const images = params.filter(isImage);
+  // 옷 이미지: 이름에 garm/cloth/ref/garment, 아니면 두 번째 이미지
+  const gIdx = images.findIndex((p) => /garm|cloth|ref|garment|vt_ref/.test(nameOf(p)));
+  const garmentParam = gIdx >= 0 ? images[gIdx] : images[1];
+  return params.map((p) => {
+    const n = nameOf(p);
+    if (isImage(p)) {
+      if (p === garmentParam) return garment;
+      return isEditor(p) ? personEditor : person;
+    }
+    const ch = literals(p);
+    if (/garment_type|cloth_type|category|garment type|cloth type/.test(n)) {
+      const w = cat === 'tops' ? ['upper_body', 'upper', 'tops', 'upper body'] : cat === 'bottoms' ? ['lower_body', 'lower', 'bottoms', 'lower body'] : ['dresses', 'overall', 'one-pieces', 'dress'];
+      return pick(ch, w) ?? w[0];
+    }
+    if (/model_type|model type/.test(n)) return pick(ch, [cat === 'tops' ? 'viton_hd' : 'dress_code']) ?? (cat === 'tops' ? 'viton_hd' : 'dress_code');
+    if (/show_type|show type/.test(n)) return pick(ch, ['result only', 'result']) ?? p.parameter_default ?? 'result only';
+    if (/garment_des|description|prompt|garment des/.test(n)) return cat === 'tops' ? 'a shirt' : cat === 'bottoms' ? 'pants' : 'an outfit';
+    // 참/거짓 값 (서버에 따라 'True'/'False' 글자로 받기도 함)
+    const bool = (v: boolean) => (ch.length ? pick(ch, [String(v)]) ?? ch[0] : v);
+    if (/is_checked_crop|crop/.test(n)) return bool(true); // 전신 사진 → 3:4 로 맞춰 자르고 다시 붙임
+    if (/is_checked|auto.?mask|auto.?generated/.test(n)) return bool(true);
+    if (/repaint|acceleration|randomize/.test(n)) return bool(false);
+    if (/seed/.test(n)) return p.parameter_has_default ? p.parameter_default : 42;
+    if (p.parameter_has_default) return p.parameter_default;
+    if (/bool/i.test(p.python_type?.type ?? p.type ?? '')) return false;
+    if (/int|float|number/i.test(p.python_type?.type ?? p.type ?? '')) return /step/.test(n) ? 30 : /scale|guidance/.test(n) ? 2.5 : 0;
+    return ch[0] ?? null;
+  });
+}
+
+export function findEndpoint(api: ApiInfo) {
+  const eps = api.named_endpoints ?? {};
+  const ok = (name: string) => (eps[name]?.parameters ?? []).filter(isImage).length >= 2;
+  return PREFER.find(ok) ?? Object.keys(eps).find(ok) ?? null;
+}
+
+async function toDataUrl(b: Blob) {
+  return new Promise<string>((res) => { const fr = new FileReader(); fr.onload = () => res(fr.result as string); fr.readAsDataURL(b); });
+}
+
+function resultUrl(data: unknown): string | null {
+  const first = Array.isArray(data) ? data[0] : data;
+  if (!first) return null;
+  if (typeof first === 'string') return first;
+  const o = first as { url?: string; path?: string; composite?: { url?: string } };
+  return o.url ?? o.composite?.url ?? null;
+}
+
+const quotaMsg = (m: string) => /quota|exceeded|gpu.*limit|zerogpu|too many|rate/i.test(m);
+
+async function runOne(mod: Mod, space: string, person: Blob, garment: Blob, cat: 'tops' | 'bottoms' | 'one-pieces', token: string | undefined, onStatus: (s: string) => void) {
+  const nice = NICE[space] ?? space;
+  onStatus(`${nice} 서버 연결 중`);
+  const app = await mod.Client.connect(space, token ? { hf_token: token } : {});
+  try {
+    const api = (await app.view_api()) as ApiInfo;
+    const ep = findEndpoint(api);
+    if (!ep) throw new Error(`${nice}: 입어보기 기능을 찾지 못함`);
+    const pFile = mod.handle_file(person), gFile = mod.handle_file(garment);
+    const editor = { background: pFile, layers: [], composite: null };
+    const inputs = buildInputs(api.named_endpoints[ep].parameters, pFile, editor, gFile, cat);
+    const job = app.submit(ep, inputs);
+    for await (const msg of job) {
+      if (msg.type === 'status') {
+        if (msg.stage === 'error') throw new Error(msg.message || `${nice} 처리 실패`);
+        if (msg.position != null && msg.position > 0) onStatus(`${nice} 대기 중 · 앞에 ${msg.position}명${msg.eta ? ` · 약 ${Math.ceil(msg.eta)}초` : ''}`);
+        else if (msg.stage === 'pending' || msg.stage === 'generating') onStatus(`${nice}로 입히는 중${msg.eta ? ` · 약 ${Math.ceil(msg.eta)}초` : ''}`);
+      }
+      if (msg.type === 'data') {
+        const url = resultUrl(msg.data);
+        if (!url) throw new Error(`${nice}: 결과 이미지가 없음`);
+        if (url.startsWith('data:')) return url;
+        const r = await fetch(url, token ? { headers: { Authorization: `Bearer ${token}` } } : undefined);
+        if (!r.ok) throw new Error(`${nice}: 결과 받기 실패 (${r.status})`);
+        return await toDataUrl(await r.blob());
+      }
+    }
+    throw new Error(`${nice}: 결과 없이 끝남`);
+  } finally {
+    try { app.close?.(); } catch { /* 무시 */ }
+  }
+}
+
+/**
+ * person: 내 전신 사진, garment: 옷 (배경 지운 옷 그림이면 흰 배경에 얹어서 보냄)
+ * 성공하면 결과 사진(dataURL), 모두 실패하면 이유를 모아 에러
+ */
+export async function tryOnHF(person: Blob, garment: Blob, category: TryOnCategory, opts: { token?: string; onStatus?: (s: string) => void } = {}) {
+  const cat = category === 'auto' ? 'one-pieces' : category;
+  const onStatus = opts.onStatus ?? (() => {});
+  const clients = await loadClients();
+  if (!clients.length) throw new Error('입어보기 모듈을 불러오지 못했어요. 인터넷 연결을 확인해 주세요.');
+  const errors: string[] = [];
+  for (const space of SPACES[cat]) {
+    for (const mod of clients) {
+      try {
+        return await runOne(mod, space, person, garment, cat, opts.token, onStatus);
+      } catch (e) {
+        const m = String((e as Error)?.message ?? e);
+        console.warn('[tryonHF]', space, m);
+        errors.push(`${NICE[space] ?? space}: ${quotaMsg(m) ? '무료 사용량 초과' : m.slice(0, 80)}`);
+        // 연결/버전 문제일 때만 다른 클라이언트로 재시도, 그 외(사용량 초과 등)는 다음 서버로
+        if (!/connect|config|metadata|load|fetch|protocol|version|json|api/i.test(m) || quotaMsg(m)) break;
+      }
+    }
+  }
+  const quota = errors.some((e) => e.includes('사용량 초과'));
+  throw new Error(
+    `무료 서버들이 모두 바쁘거나 실패했어요.${quota ? '\n무료 사용량이 끝났다면 몇 시간 뒤 다시 하거나, 설정에서 Hugging Face 무료 계정 토큰을 넣으면 더 많이 쓸 수 있어요.' : ''}\n\n${errors.join('\n')}`,
+  );
+}

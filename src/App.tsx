@@ -71,7 +71,7 @@ export default function App() {
   useEffect(() => {
     const on = () => {
       const c = serverFromHash();
-      if (c) { setServer(c); setTryCfg({ provider: 'server', serverUrl: c.url, serverKey: c.key }); }
+      if (c) { setServer(c); setTryCfg((t) => ({ ...t, provider: 'server', serverUrl: c.url, serverKey: c.key })); }
     };
     window.addEventListener('hashchange', on);
     return () => window.removeEventListener('hashchange', on);
@@ -104,11 +104,11 @@ export default function App() {
       const wr = await dbGet<string[]>('wearing');
       if (wr) setWearing(wr);
       if (mp) setMyPhoto(mp);
-      if (tc) setTryCfg({ provider: 'server', serverUrl: tc.serverUrl ?? '', serverKey: tc.serverKey ?? '' }); // 예전 유료(FASHN) 설정은 버림
+      if (tc) setTryCfg({ provider: 'server', serverUrl: tc.serverUrl ?? '', serverKey: tc.serverKey ?? '', hfToken: tc.hfToken ?? '' }); // 예전 유료(FASHN) 설정은 버림
       const fromColab = serverFromHash();
       if (fromColab) {
         setServer(fromColab);
-        setTryCfg({ provider: 'server', serverUrl: fromColab.url, serverKey: fromColab.key });
+        setTryCfg((t) => ({ ...t, provider: 'server', serverUrl: fromColab.url, serverKey: fromColab.key }));
       } else if (sv) setServer(sv);
       if (jb) setJob(jb);
       if (sh) setSplatHead(sh);
@@ -605,12 +605,13 @@ export default function App() {
             <h2 id="tryon-settings">입어보기 설정</h2>
             <div className="more more-body server-box">
               <p className="muted small">
-                쇼핑몰 옷 사진을 내 전신 사진에 사진처럼 입혀요. 무료 공개 가상 피팅 AI 를 내 서버에서 실행해요.
+                쇼핑몰 옷 사진을 내 전신 사진에 사진처럼 입혀요. 설정 없이 Hugging Face 무료 공개 AI 서버(IDM-VTON · Leffa · Kolors · CatVTON)를 써요.
+                내 전신 사진과 옷 사진이 그 서버로 보내져요. 무료라 하루 사용 횟수에 제한이 있어요.
               </p>
-                  <label className="field"><span>서버 주소</span>
-                    <input type="text" placeholder="https://..." value={tryCfg.serverUrl} onChange={(e) => setTryCfg({ ...tryCfg, serverUrl: e.target.value.trim() })} /></label>
-                  <label className="field"><span>접근 키</span>
-                    <input type="text" value={tryCfg.serverKey} onChange={(e) => setTryCfg({ ...tryCfg, serverKey: e.target.value.trim() })} /></label>
+              <label className="field"><span>Hugging Face 토큰 <span className="muted small">(선택 · 무료 계정이면 더 많이 쓸 수 있어요)</span></span>
+                <input type="password" placeholder="hf_..." value={tryCfg.hfToken ?? ''} onChange={(e) => setTryCfg({ ...tryCfg, hfToken: e.target.value.trim() })} /></label>
+              <p className="muted small">huggingface.co 가입 → Settings → Access Tokens → Read 토큰 만들기 → 여기에 붙여넣기. 토큰은 이 휴대폰에만 저장돼요.</p>
+              <p className="muted small" style={{ marginTop: 12 }}>내 GPU 서버(Colab)를 켜 두면 그쪽을 먼저 써요 (선택):</p>
                   <p className="muted small">무료 공개 모델(FASHN VTON v1.5)을 내 서버에서 실행해요. 사진은 내 서버로만 가고 처리 후 바로 삭제돼요.</p>
             </div>
 

@@ -93,7 +93,7 @@ export default function Closet({ mode, onShowLooks, items, onChange, looks, onLo
     setFitting({ status: '사진 보내는 중', itemIds });
     try {
       const result = await tryOn(tryCfg, {
-        person, garment: item.source ?? item.image, category,
+        person, garment: item.source ?? item.image, garmentCut: item.image, category,
         onStatus: (status) => setFitting((f) => f && { ...f, status }),
       });
       setFitting({ status: '완료', result, itemIds });
@@ -113,7 +113,7 @@ export default function Closet({ mode, onShowLooks, items, onChange, looks, onLo
       const r = await dressBodyScan(bodyScan, async (person) => {
         let img = person;
         for (const g of garments) {
-          img = await tryOn(tryCfg, { person: img, garment: g.source ?? g.image, category: CAT_TO_TRYON[g.category] ?? 'auto' });
+          img = await tryOn(tryCfg, { person: img, garment: g.source ?? g.image, garmentCut: g.image, category: CAT_TO_TRYON[g.category] ?? 'auto' });
         }
         return img;
       }, VIEWS_3D, (m) => setBusy(m));
@@ -237,7 +237,7 @@ export default function Closet({ mode, onShowLooks, items, onChange, looks, onLo
             </button>
             <button className="sheet-opt" onClick={() => { const it = pickFor; setPickFor(null); fit(it); }}>
               <span className="sheet-ic">📸</span>
-              <span><b>사진으로 (실사)</b><span className="muted small">내 전신 사진에 입혀요 · 무료 GPU 필요 · 약 15초</span></span>
+              <span><b>사진으로 (실사)</b><span className="muted small">내 전신 사진에 진짜처럼 입혀요 · 무료 AI 서버 · 1~3분</span></span>
             </button>
             <button className="sheet-opt" onClick={() => {
               const it = pickFor; setPickFor(null);
