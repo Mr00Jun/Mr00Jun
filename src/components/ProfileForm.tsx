@@ -26,6 +26,7 @@ function Stepper({ label, unit, value, min, max, onChange, placeholder }: {
   onChange: (v: number | undefined) => void; placeholder?: number;
 }) {
   const shown = value ?? placeholder ?? min;
+  const [draft, setDraft] = useState<string | null>(null);
   const set = (v: number) => onChange(Math.min(max, Math.max(min, Math.round(v))));
   const hold = (delta: number) => {
     let cur = shown;
@@ -49,8 +50,24 @@ function Stepper({ label, unit, value, min, max, onChange, placeholder }: {
         <button className="step-btn" onPointerDown={() => hold(-1)} aria-label={`${label} 줄이기`}>−</button>
         <label className={`stepper-value ${value === undefined ? 'auto' : ''}`}>
           <input
-            type="number" inputMode="numeric" value={value ?? ''} placeholder={String(placeholder ?? '')}
-            onChange={(e) => (e.target.value === '' ? onChange(undefined) : set(+e.target.value))}
+            type="number" inputMode="numeric" value={draft ?? value ?? ''} placeholder={String(placeholder ?? '')}
+            onFocus={(e) => e.target.select()}
+            onChange={(e) => {
+              // 입력하는 동안은 그대로 두고(174 를 치는 중에 1 → 130 으로 바뀌지 않게), 범위 안이면 바로 적용
+              const t = e.target.value;
+              setDraft(t);
+              if (t === '') return;
+              const n = +t;
+              if (n >= min && n <= max) onChange(Math.round(n));
+            }}
+            onBlur={() => {
+              if (draft !== null) {
+                if (draft === '') onChange(placeholder === undefined ? value : undefined);
+                else set(+draft);
+              }
+              setDraft(null);
+            }}
+            onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
           />
           <span>{unit}</span>
         </label>

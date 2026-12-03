@@ -165,7 +165,11 @@ export default function App() {
         })()
         : await (async () => {
           setTraining({ title, p: { step: 0, total: iters, elapsedMs: 0 } });
-          return trainInApp(zip, { iters, isCancelled: () => cancelTrain.current, onProgress: (p) => setTraining({ title, p }) });
+          return trainInApp(zip, {
+            iters, maxRes: 640, isCancelled: () => cancelTrain.current, onProgress: (p) => setTraining({ title, p }),
+            // 만들어지는 중인 얼굴을 바로 보여줌 (몇 분 만에 형태가 나오고 점점 선명해짐)
+            onPreview: (ply) => { try { apply(ply); setShowSplat(true); setTab('avatar'); } catch { /* 무시 */ } },
+          });
         })();
       const msg = apply(ply);
       setTraining({ title: msg, done: true });
@@ -178,7 +182,7 @@ export default function App() {
   };
 
   const trainFaceInApp = (ph: Photos = photos) => ph.scan && ph.frontLandmarks && runInApp('내 얼굴 3D 만들기',
-    () => buildDataset(ph.scan!, ph.frontLandmarks!, ph.face.front!), 3000,
+    () => buildDataset(ph.scan!, ph.frontLandmarks!, ph.face.front!), 1500,
     (ply) => {
       const r = cropSplatPly(ply, datasetMeta(ph.frontLandmarks!));
       setSplatHead(r.bytes);
@@ -356,7 +360,7 @@ export default function App() {
     <>
       {scanning && <VideoScan dense onDone={onScanDone} onClose={() => setScanning(false)} />}
       {training && (
-        <div className="modal processing">
+        <div className={training.p && !training.error && !training.done ? 'train-sheet' : 'modal processing'}>
           {training.error ? (
             <>
               <p className="status error">{training.title} 실패: {training.error}</p>
@@ -483,7 +487,7 @@ export default function App() {
                     얼굴 3D 아직 없음 · 눌러서 만들기
                   </button>
                 )}
-                {!splatHead && training && !training.done && <span className="chip-status">내 얼굴 3D 만드는 중…</span>}
+                {training && !training.done && !training.error && <span className="chip-status">내 얼굴 3D 만드는 중 · 점점 선명해져요</span>}
                 {(splatHead || bodySplat) && (
                   <button className={`chip-status toggle ${showSplat ? 'on' : ''}`} onClick={() => setShowSplat(!showSplat)}>
                     {showSplat ? '실사' : '기본'}

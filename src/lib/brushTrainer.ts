@@ -40,7 +40,11 @@ export interface TrainProgress { step: number; total: number; psnr?: number; ela
 
 export async function trainInApp(
   zip: Uint8Array,
-  opts: { iters: number; onProgress: (p: TrainProgress) => void; isCancelled: () => boolean; maxRes?: number },
+  opts: {
+    iters: number; onProgress: (p: TrainProgress) => void; isCancelled: () => boolean; maxRes?: number;
+    /** 학습 중간 결과 (만들어지는 중인 얼굴을 바로 보여주기 위해) */
+    onPreview?: (ply: ArrayBuffer) => void; previewEvery?: number;
+  },
 ): Promise<ArrayBuffer> {
   const mod = await loadBrush();
   const app = new mod.BrushApp();
@@ -58,7 +62,7 @@ export async function trainInApp(
   }));
   try {
     const STEP_KIND = mod.BrushMessageKind.TrainStep;
-    let step = 0;
+    let step = 0, nextPreview = 100;
     for (;;) {
       if (opts.isCancelled()) throw new Error('취소했어요');
       const msgs = await training.trainSteps(20);
@@ -71,6 +75,11 @@ export async function trainInApp(
       }
       opts.onProgress({ step, total: opts.iters, psnr, elapsedMs: performance.now() - t0 });
       if (step >= opts.iters) break;
+      const every = opts.previewEvery ?? 200;
+      if (opts.onPreview && step >= nextPreview) {
+        nextPreview = step + every;
+        try { opts.onPreview((await training.exportPly()).slice().buffer); } catch { /* 미리보기 실패는 무시 */ }
+      }
     }
     const ply = await training.exportPly();
     return ply.slice().buffer;

@@ -53,7 +53,13 @@ export function buildAnnyAvatar(p: Profile, skin: string, underwear: string, bod
   let waistY = J.pelvis.y + 0.08 * H, minPer = Infinity;
   for (let y = J.pelvis.y + 0.04 * H; y < apexY - 0.06 * H; y += 0.005 * H) { const s = slice(y).per; if (s > 0 && s < minPer) { minPer = s; waistY = y; } }
   const hipY = J.pelvis.y - 0.035 * H;
-  const m = p.measure ?? {};
+  // 줄자 치수가 없으면 키·몸무게(BMI)로 추정한 둘레를 사용 (체형 모델만으로는 몸무게 차이가 거의 안 보임)
+  const bmi = p.weightKg / (H * H);
+  const est = female
+    ? { chest: 2.1 * bmi + 44, waist: 2.4 * bmi + 18, hip: 2.3 * bmi + 48 }
+    : { chest: 2.2 * bmi + 42, waist: 2.7 * bmi + 20, hip: 1.9 * bmi + 50 };
+  const belly = p.bodyType === 'chubby' ? 1.04 : p.bodyType === 'athletic' ? 0.96 : p.bodyType === 'slim' ? 0.97 : 1;
+  const m = { chest: p.measure?.chest ?? est.chest, waist: p.measure?.waist ?? est.waist * belly, hip: p.measure?.hip ?? est.hip };
   const keys: [number, number | undefined][] = [[hipY, m.hip], [waistY, m.waist], [apexY, m.chest]];
   const ctrl = keys.map(([y, cm]) => {
     const sl = slice(y);

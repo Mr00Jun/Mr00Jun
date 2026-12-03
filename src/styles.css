@@ -281,3 +281,8 @@ details.advanced h2 { margin-top: 18px; }
 .gpu-row.ok { border-style: solid; margin: 0; font-size: 13px; }
 a.btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; color: inherit; padding: 8px 14px; border-radius: 10px; border: 1px solid currentColor; white-space: nowrap; }
 .upload-progress { background: #000d; z-index: 2; }
+/* 학습 중: 화면 아래 카드 (위에서 얼굴이 만들어지는 모습이 보이게) */
+.train-sheet { position: fixed; left: 0; right: 0; bottom: 64px; z-index: 40; max-width: 520px; margin: 0 auto; padding: 12px 16px; background: #111c; backdrop-filter: blur(10px); border-top: 1px solid #fff2; display: flex; flex-direction: column; gap: 4px; align-items: stretch; text-align: center; }
+.train-sheet .spinner { display: none; }
+.train-sheet p { margin: 0; }
+.train-sheet button { align-self: center; }
