@@ -1,0 +1,71 @@
+// 실사 입어보기 자동 점검 (GitHub Actions 에서 실행, 사용자 요청)
+// 앱의 실제 코드(src/lib/tryonHF.ts)로 Hugging Face 무료 피팅 서버 각각을 호출해 결과 사진을 저장.
+// 테스트 사진: 각 Space 가 공개해 둔 예시 사진(사람/옷)만 사용 — 개인 사진은 쓰지 않음.
+const { chromium } = require('playwright');
+const fs = require('fs');
+const path = require('path');
+const OUT = process.argv[2] || 'tryon-out';
+fs.mkdirSync(OUT, { recursive: true });
+
+async function tree(space) {
+  const r = await fetch(`https://huggingface.co/api/spaces/${space}/tree/main?recursive=true`);
+  if (!r.ok) throw new Error(`tree ${space} ${r.status}`);
+  return (await r.json()).filter((f) => f.type === 'file' && /\.(jpe?g|png|webp)$/i.test(f.path)).map((f) => f.path);
+}
+async function dl(space, p) {
+  const r = await fetch(`https://huggingface.co/spaces/${space}/resolve/main/${p.split('/').map(encodeURIComponent).join('/')}`);
+  if (!r.ok) throw new Error(`dl ${p} ${r.status}`);
+  return Buffer.from(await r.arrayBuffer());
+}
+
+(async () => {
+  const report = { started: new Date().toISOString(), inputs: {}, runs: [] };
+  const idm = await tree('yisol/IDM-VTON').catch((e) => { report.treeErr = String(e); return []; });
+  const cat = await tree('zhengchong/CatVTON').catch((e) => { report.treeErr2 = String(e); return []; });
+  report.files = { idm: idm.slice(0, 40), cat: cat.slice(0, 80) };
+  const human = idm.find((p) => /example\/human\//.test(p));
+  const cloth = idm.find((p) => /example\/cloth\//.test(p));
+  const lower = cat.find((p) => /lower/i.test(p) && /condition|cloth/i.test(p));
+  report.inputs = { human, cloth, lower };
+  const imgs = {};
+  try {
+    if (human) imgs.person = await dl('yisol/IDM-VTON', human);
+    if (cloth) imgs.top = await dl('yisol/IDM-VTON', cloth);
+    if (lower) imgs.bottom = await dl('zhengchong/CatVTON', lower);
+  } catch (e) { report.dlErr = String(e); }
+  for (const [k, v] of Object.entries(imgs)) fs.writeFileSync(path.join(OUT, `in_${k}.jpg`), v);
+
+  const b = await chromium.launch();
+  const p = await b.newPage();
+  p.on('console', (m) => console.log('[page]', m.text().slice(0, 300)));
+  for (const [k, v] of Object.entries(imgs)) await p.route(`**/__${k}.jpg`, (r) => r.fulfill({ body: v, contentType: 'image/jpeg' }));
+  await p.goto('http://localhost:5199/');
+  await p.waitForTimeout(1500);
+  const cases = [
+    ['tops', 'top', 'yisol/IDM-VTON'], ['tops', 'top', 'franciszzj/Leffa'], ['tops', 'top', 'Kwai-Kolors/Kolors-Virtual-Try-On'], ['tops', 'top', 'zhengchong/CatVTON'],
+    ['bottoms', 'bottom', 'franciszzj/Leffa'], ['bottoms', 'bottom', 'zhengchong/CatVTON'],
+  ];
+  for (const [category, g, space] of cases) {
+    if (!imgs.person || !imgs[g]) { report.runs.push({ space, category, error: 'no input' }); continue; }
+    const t0 = Date.now();
+    const r = await p.evaluate(async ({ category, g, space }) => {
+      const { tryOnHF } = await import('/src/lib/tryonHF.ts');
+      const blob = async (n) => (await fetch(`/__${n}.jpg`)).blob();
+      const st = [];
+      try {
+        const url = await tryOnHF(await blob('person'), await blob(g), category, { only: [space], onStatus: (s) => st.push(s) });
+        return { url, st };
+      } catch (e) { return { error: String(e.message || e), st }; }
+    }, { category, g, space });
+    const rec = { space, category, sec: Math.round((Date.now() - t0) / 1000), status: r.st.slice(-5), error: r.error };
+    if (r.url) {
+      const name = `out_${category}_${space.split('/')[1]}.${r.url.startsWith('data:image/png') ? 'png' : r.url.startsWith('data:image/webp') ? 'webp' : 'jpg'}`;
+      fs.writeFileSync(path.join(OUT, name), Buffer.from(r.url.split(',')[1], 'base64'));
+      rec.file = name;
+    }
+    console.log(JSON.stringify(rec));
+    report.runs.push(rec);
+  }
+  await b.close();
+  fs.writeFileSync(path.join(OUT, 'report.json'), JSON.stringify(report, null, 2));
+})();

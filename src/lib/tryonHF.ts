@@ -157,13 +157,13 @@ async function runOne(mod: Mod, space: string, person: Blob, garment: Blob, cat:
  * person: 내 전신 사진, garment: 옷 (배경 지운 옷 그림이면 흰 배경에 얹어서 보냄)
  * 성공하면 결과 사진(dataURL), 모두 실패하면 이유를 모아 에러
  */
-export async function tryOnHF(person: Blob, garment: Blob, category: TryOnCategory, opts: { token?: string; onStatus?: (s: string) => void } = {}) {
+export async function tryOnHF(person: Blob, garment: Blob, category: TryOnCategory, opts: { token?: string; onStatus?: (s: string) => void; only?: string[] } = {}) {
   const cat = category === 'auto' ? 'one-pieces' : category;
   const onStatus = opts.onStatus ?? (() => {});
   const clients = await loadClients();
   if (!clients.length) throw new Error('입어보기 모듈을 불러오지 못했어요. 인터넷 연결을 확인해 주세요.');
   const errors: string[] = [];
-  for (const space of SPACES[cat]) {
+  for (const space of opts.only ?? SPACES[cat]) {
     for (const mod of clients) {
       try {
         return await runOne(mod, space, person, garment, cat, opts.token, onStatus);
