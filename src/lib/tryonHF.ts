@@ -100,9 +100,12 @@ export function buildInputs(params: Param[], person: unknown, personEditor: unkn
   });
 }
 
-export function findEndpoint(api: ApiInfo) {
+export function findEndpoint(api: ApiInfo, cat: 'tops' | 'bottoms' | 'one-pieces' = 'tops') {
   const eps = api.named_endpoints ?? {};
   const ok = (name: string) => (eps[name]?.parameters ?? []).filter(isImage).length >= 2;
+  // 하의·원피스: 종류를 고를 수 있는 기능 우선 (OOTDiffusion 의 /process_dc 등)
+  const withCat = (name: string) => ok(name) && eps[name].parameters.some((p) => /category|garment_type|cloth_type|garment type/.test(nameOf(p)));
+  if (cat !== 'tops') { const c = Object.keys(eps).find(withCat); if (c) return c; }
   return PREFER.find(ok) ?? Object.keys(eps).find(ok) ?? null;
 }
 
@@ -145,7 +148,7 @@ async function runOne(mod: Mod, space: string, person: Blob, garment: Blob, cat:
     onEvent?.(space, { api });
     const pFile = mod.handle_file(person), gFile = mod.handle_file(garment);
     const editor = { background: pFile, layers: [], composite: null };
-    let ep = findEndpoint(api);
+    let ep = findEndpoint(api, cat);
     let inputs: unknown[];
     if (ep) inputs = buildInputs(api.named_endpoints[ep].parameters, pFile, editor, gFile, cat);
     else if (HIDDEN[space]) { ep = HIDDEN[space].ep; inputs = HIDDEN[space].inputs(pFile, gFile); }
