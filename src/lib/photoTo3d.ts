@@ -6,16 +6,41 @@ import { gradioModule } from './tryonHF';
 
 export interface Model3D { bytes: ArrayBuffer; name: string; kind: 'splat' | 'mesh' }
 
-const SPACE = 'speridlabs/idol';
+/** 원본 → 같은 모델을 올린 다른 무료 서버들 (요청 GPU 시간이 짧은 곳은 계정 없이도 될 수 있음) */
+export const SPACES_3D = ['speridlabs/idol', 'prithivMLmods/idol-imagine-fast', 'BudgetAny/budget3d-idol', 'AmandaCat/idol-image-to-3d', 'akhaliq/idol-studio'];
 
-export async function photoTo3d(image: Blob, opts: { token?: string; onStatus?: (s: string) => void } = {}): Promise<Model3D> {
+export async function photoTo3d(image: Blob, opts: { token?: string; onStatus?: (s: string) => void; spaces?: string[]; onEvent?: (ev: unknown) => void } = {}): Promise<Model3D> {
+  const errs: string[] = [];
+  for (const space of opts.spaces ?? SPACES_3D) {
+    try { return await one(space, image, opts); } catch (e) {
+      const m = String((e as Error)?.message ?? e);
+      errs.push(`${space.split('/')[1]}: ${m.slice(0, 160)}`);
+      opts.onEvent?.({ space, error: m });
+    }
+  }
+  const quota = errs.some((e) => /quota|maximum allowed|GPU 사용 시간/i.test(e));
+  throw new Error(`${quota ? '무료 GPU 사용 시간이 부족해요. 설정 → 입어보기 설정에 Hugging Face 무료 계정 토큰을 넣어 주세요.\n\n' : '3D 서버들이 모두 실패했어요.\n\n'}${errs.join('\n')}`);
+}
+
+async function one(SPACE: string, image: Blob, opts: { token?: string; onStatus?: (s: string) => void; onEvent?: (ev: unknown) => void }): Promise<Model3D> {
   const onStatus = opts.onStatus ?? (() => {});
   const { Client, handle_file } = await gradioModule();
-  onStatus('3D 서버 연결 중');
+  onStatus(`3D 서버 연결 중 (${SPACE.split('/')[1]})`);
   const o = opts.token ? { hf_token: opts.token } : {};
   const direct = `https://${SPACE.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.hf.space`;
   const app = await Client.connect(SPACE, o).catch(() => Client.connect(direct, o));
-  const job = app.submit('/run', [handle_file(image), 'Real photo', 50, 3, 3, 42, false, '262,144']);
+  const api = (await app.view_api()) as { named_endpoints: Record<string, { parameters: { parameter_name: string; component: string; parameter_default?: unknown; parameter_has_default?: boolean; python_type?: { type?: string } }[]; returns: { component: string }[] }> };
+  const eps = api.named_endpoints ?? {};
+  const ep = Object.keys(eps).find((k) => eps[k].parameters.some((x) => /image/i.test(x.component)) && eps[k].returns.some((x) => /model3d|file/i.test(x.component)));
+  if (!ep) throw new Error('3D 기능을 찾지 못함');
+  const img = handle_file(image);
+  const inputs = eps[ep].parameters.map((x) => {
+    if (/image/i.test(x.component)) return img;
+    if (/mode/i.test(x.parameter_name)) { const m = (x.python_type?.type ?? '').match(/'(Real[^']*)'/); return m ? m[1] : x.parameter_default; }
+    return x.parameter_has_default ? x.parameter_default : null;
+  });
+  opts.onEvent?.({ space: SPACE, ep, inputs: inputs.map((v) => (v === img ? 'IMG' : v)) });
+  const job = app.submit(ep, inputs);
   let data: unknown = null;
   for await (const msg of job) {
     if (msg.type === 'status') {

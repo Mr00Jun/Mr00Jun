@@ -32,7 +32,7 @@ const dl = async (space, p) => Buffer.from(await (await fetch(`https://huggingfa
     const st = [];
     try {
       const { photoTo3d } = await import('/src/lib/photoTo3d.ts');
-      const m = await photoTo3d(await (await fetch(img)).blob(), { token: token || undefined, onStatus: (s) => st.push(s) });
+      const m = await photoTo3d(await (await fetch(img)).blob(), { token: token || undefined, onStatus: (s) => st.push(s), onEvent: (e) => st.push(JSON.stringify(e).slice(0, 400)) });
       const a = new Uint8Array(m.bytes);
       let s = '';
       for (let i = 0; i < a.length; i += 32768) s += String.fromCharCode(...a.subarray(i, i + 32768));
