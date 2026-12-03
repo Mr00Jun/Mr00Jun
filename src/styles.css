@@ -286,3 +286,5 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
 .train-sheet .spinner { display: none; }
 .train-sheet p { margin: 0; }
 .train-sheet button { align-self: center; }
+
+.model3d { width: 100%; height: min(70vh, 560px); border-radius: 16px; overflow: hidden; background: radial-gradient(circle at 50% 40%, #2a2540, #0d0c14); touch-action: none; }

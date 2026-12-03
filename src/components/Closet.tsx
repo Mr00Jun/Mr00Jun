@@ -2,6 +2,8 @@ import { useRef, useState } from 'react';
 import CameraCapture from './CameraCapture';
 import { fileToDataUrl, removeBackground } from '../lib/image';
 import { analyzeGarment, type GarmentKind } from '../lib/garment';
+import { photoTo3d, type Model3D } from '../lib/photoTo3d';
+import Model3DViewer from './Model3DViewer';
 import { tryOn, tryOnReady, type TryOnCategory, type TryOnConfig } from '../lib/tryon';
 import { CLOTH_CATEGORIES, type ClothCategory, type ClothItem, type Look } from '../lib/types';
 import { buildBodyDataset, dressBodyScan, type BodyScanData } from '../lib/bodyScan';
@@ -45,6 +47,17 @@ export default function Closet({ mode, onShowLooks, items, onChange, looks, onLo
   const [capturing, setCapturing] = useState(false);
   const [fitting, setFitting] = useState<{ status: string; result?: string; itemIds: string[]; error?: string } | null>(null);
   const [chainPick, setChainPick] = useState(false);
+  const [m3d, setM3d] = useState<{ status: string; model?: Model3D; error?: string } | null>(null);
+  const make3d = async (img: string) => {
+    setM3d({ status: '준비 중' });
+    try {
+      const blob = await (await fetch(img)).blob();
+      const model = await photoTo3d(blob, { token: tryCfg.hfToken || undefined, onStatus: (status) => setM3d((m) => m && { ...m, status }) });
+      setM3d({ status: '완료', model });
+    } catch (e) {
+      setM3d({ status: '실패', error: (e as Error).message });
+    }
+  };
   const shopRef = useRef<HTMLInputElement>(null);
   const meRef = useRef<HTMLInputElement>(null);
 
@@ -318,6 +331,28 @@ export default function Closet({ mode, onShowLooks, items, onChange, looks, onLo
         </div>
       )}
 
+      {m3d && (
+        <div className="modal">
+          <div className="modal-head">
+            <button className="ghost" onClick={() => setM3d(null)}>✕</button>
+            <strong>실사 3D</strong>
+            <span />
+          </div>
+          <div className="modal-body">
+            {m3d.model ? (
+              <>
+                <Model3DViewer model={m3d.model} />
+                <p className="muted small">손가락으로 돌려 보세요 · 사진 한 장으로 만든 3D라 뒷모습은 AI가 추정한 모습이에요</p>
+              </>
+            ) : m3d.error ? (
+              <p className="status error" style={{ whiteSpace: 'pre-line' }}>{m3d.error}</p>
+            ) : (
+              <div className="fit-wait"><div className="spinner" /><p>{m3d.status}… (2~3분)</p></div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* 입어보기 결과 */}
       {fitting && (
         <div className="modal">
@@ -337,6 +372,7 @@ export default function Closet({ mode, onShowLooks, items, onChange, looks, onLo
                       setFitting(null); setView('looks');
                     }}>내 룩에 저장</button>
                     <button className="ghost" onClick={() => setChainPick(true)}>＋ 다른 옷 같이 입기</button>
+                    <button className="primary" onClick={() => make3d(fitting.result!)}>🧊 3D로 돌려보기</button>
                   </div>
                 ) : (
                   <>
