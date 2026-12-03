@@ -3,7 +3,7 @@
  * 학습 데이터 zip(메모리) → 학습 → .ply 바이트
  * 빌드 파일은 배포 때 public/brush/ 에 들어감 (.github/workflows/build-brush-web.yml)
  */
-interface BrushMsg { readonly kind: number; readonly iter: number | undefined; readonly psnr: number | undefined; free?(): void }
+interface BrushMsg { readonly kind: number; readonly iter: number | undefined; readonly psnr: number | undefined; readonly text?: string; readonly trainViews?: number; free?(): void }
 interface BrushTraining { trainSteps(n: number): Promise<BrushMsg[]>; exportPly(): Promise<Uint8Array>; free(): void }
 interface BrushModule {
   default: (opts?: unknown) => Promise<unknown>;
@@ -92,14 +92,26 @@ export async function trainInApp(
   }));
   try {
     const STEP_KIND = mod.BrushMessageKind.TrainStep;
-    let step = 0, nextPreview = 100;
+    let step = 0, nextPreview = 100, stageText = '학습 시작하는 중';
+    const K = mod.BrushMessageKind;
     for (;;) {
       if (opts.isCancelled()) throw new Error('취소했어요');
-      const msgs = await (step === 0 ? within(training.trainSteps(20), 180000, '첫 학습 단계') : training.trainSteps(20));
+      let msgs: BrushMsg[];
+      if (step === 0) {
+        // 첫 단계 전: 사진 읽기 + GPU 계산 준비(휴대폰에선 몇 분 걸릴 수 있음) — 살아 있다는 걸 계속 보여줌
+        const tStart = performance.now();
+        const tick = setInterval(() => opts.onStage?.(`${stageText} · ${Math.round((performance.now() - tStart) / 1000)}초`), 1000);
+        try { msgs = await within(training.trainSteps(1), 360000, stageText); } finally { clearInterval(tick); }
+      } else {
+        msgs = await training.trainSteps(20);
+      }
       if (!msgs.length) break;
       let psnr: number | undefined;
       for (const m of msgs) {
         if (m.kind === STEP_KIND) step = m.iter ?? step;
+        else if (m.kind === K.StartLoading) stageText = '사진 읽는 중';
+        else if (m.kind === K.DatasetLoaded) stageText = `사진 ${m.trainViews ?? ''}장 읽음 · 휴대폰 GPU 계산 준비 중 (처음엔 몇 분 걸려요)`;
+        else if (m.kind === K.Warning && m.text) console.warn('[brush]', m.text);
         psnr = m.psnr ?? psnr;
         m.free?.();
       }

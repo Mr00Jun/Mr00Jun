@@ -386,6 +386,7 @@ export default function App() {
                 </>
               )}
               <p className="muted small">{training.title.includes('준비 중') ? '학습 데이터를 만드는 중이에요.' : training.title.includes('무료 GPU') ? '구글 무료 GPU 에서 학습 중이에요. Colab 탭과 이 화면을 켜 두세요.' : '휴대폰 GPU 로 학습 중이에요. 화면을 켜 두고 충전기를 꽂아 주세요.'}</p>
+              <p className="muted small">버전 {__BUILD__}</p>
               <button className="ghost" onClick={() => { cancelTrain.current = true; }}>취소</button>
             </>
           )}
@@ -469,7 +470,7 @@ export default function App() {
     <div className="app">
       <header className="top">
         <strong>FitMe</strong>
-        <span className="muted small">{profile.heightCm}cm · {profile.weightKg}kg</span>
+        <span className="muted small">{profile.heightCm}cm · {profile.weightKg}kg · <span className="ver">v{__BUILD__}</span></span>
       </header>
 
       <main>
