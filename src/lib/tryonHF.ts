@@ -30,12 +30,12 @@ type Mod = { Client: { connect: (ref: string, o?: Record<string, unknown>) => Pr
 
 /** 상의/하의/원피스별로 시도할 서버 순서 */
 const SPACES: Record<'tops' | 'bottoms' | 'one-pieces', string[]> = {
-  tops: ['yisol/IDM-VTON', 'franciszzj/Leffa', 'Kwai-Kolors/Kolors-Virtual-Try-On', 'zhengchong/CatVTON'],
-  bottoms: ['franciszzj/Leffa', 'zhengchong/CatVTON'],
-  'one-pieces': ['franciszzj/Leffa', 'zhengchong/CatVTON'],
+  tops: ['fashn-ai/fashn-vton-1.5', 'yisol/IDM-VTON', 'Nymbo/Virtual-Try-On', 'franciszzj/Leffa', 'Kwai-Kolors/Kolors-Virtual-Try-On', 'zhengchong/CatVTON'],
+  bottoms: ['fashn-ai/fashn-vton-1.5', 'franciszzj/Leffa', 'zhengchong/CatVTON'],
+  'one-pieces': ['fashn-ai/fashn-vton-1.5', 'franciszzj/Leffa', 'zhengchong/CatVTON'],
 };
 const NICE: Record<string, string> = {
-  'yisol/IDM-VTON': 'IDM-VTON', 'franciszzj/Leffa': 'Leffa', 'Kwai-Kolors/Kolors-Virtual-Try-On': 'Kolors', 'zhengchong/CatVTON': 'CatVTON',
+  'fashn-ai/fashn-vton-1.5': 'FASHN', 'Nymbo/Virtual-Try-On': 'IDM-VTON(2)', 'yisol/IDM-VTON': 'IDM-VTON', 'franciszzj/Leffa': 'Leffa', 'Kwai-Kolors/Kolors-Virtual-Try-On': 'Kolors', 'zhengchong/CatVTON': 'CatVTON',
 };
 /** 엔드포인트 이름 우선순위 */
 const PREFER = ['/tryon', '/leffa_predict_vt', '/submit_function', '/predict', '/process'];
@@ -84,6 +84,7 @@ export function buildInputs(params: Param[], person: unknown, personEditor: unkn
       const w = cat === 'tops' ? ['upper_body', 'upper', 'tops', 'upper body'] : cat === 'bottoms' ? ['lower_body', 'lower', 'bottoms', 'lower body'] : ['dresses', 'overall', 'one-pieces', 'dress'];
       return pick(ch, w) ?? w[0];
     }
+    if (/photo_type|photo type/.test(n)) return pick(ch, ['flat-lay', 'flat_lay', 'flat']) ?? 'flat-lay';
     if (/model_type|model type/.test(n)) return pick(ch, [cat === 'tops' ? 'viton_hd' : 'dress_code']) ?? (cat === 'tops' ? 'viton_hd' : 'dress_code');
     if (/show_type|show type/.test(n)) return pick(ch, ['result only', 'result']) ?? p.parameter_default ?? 'result only';
     if (/garment_des|description|prompt|garment des/.test(n)) return cat === 'tops' ? 'a shirt' : cat === 'bottoms' ? 'pants' : 'an outfit';
@@ -118,6 +119,11 @@ function resultUrl(data: unknown): string | null {
   return o.url ?? o.composite?.url ?? null;
 }
 
+/** API 목록을 숨긴 서버: 알려진 입력 순서 */
+const HIDDEN: Record<string, { ep: string; inputs: (p: unknown, g: unknown) => unknown[] }> = {
+  'Kwai-Kolors/Kolors-Virtual-Try-On': { ep: '/tryon', inputs: (p, g) => [p, g, 0, true] },
+};
+
 const quotaMsg = (m: string) => /quota|exceeded|gpu.*limit|zerogpu|too many|rate/i.test(m);
 
 async function runOne(mod: Mod, space: string, person: Blob, garment: Blob, cat: 'tops' | 'bottoms' | 'one-pieces', token: string | undefined, onStatus: (s: string) => void, onEvent?: (space: string, ev: unknown) => void) {
@@ -127,11 +133,14 @@ async function runOne(mod: Mod, space: string, person: Blob, garment: Blob, cat:
   try {
     const api = (await app.view_api()) as ApiInfo;
     onEvent?.(space, { api });
-    const ep = findEndpoint(api);
-    if (!ep) throw new Error(`${nice}: 입어보기 기능을 찾지 못함`);
     const pFile = mod.handle_file(person), gFile = mod.handle_file(garment);
     const editor = { background: pFile, layers: [], composite: null };
-    const inputs = buildInputs(api.named_endpoints[ep].parameters, pFile, editor, gFile, cat);
+    let ep = findEndpoint(api);
+    let inputs: unknown[];
+    if (ep) inputs = buildInputs(api.named_endpoints[ep].parameters, pFile, editor, gFile, cat);
+    else if (HIDDEN[space]) { ep = HIDDEN[space].ep; inputs = HIDDEN[space].inputs(pFile, gFile); }
+    else throw new Error(`${nice}: 입어보기 기능을 찾지 못함`);
+    onEvent?.(space, { ep, inputs: inputs.map((x) => (x === pFile ? 'PERSON' : x === gFile ? 'GARMENT' : x === editor ? 'PERSON_EDITOR' : x)) });
     const job = app.submit(ep, inputs);
     for await (const msg of job) {
       onEvent?.(space, msg);
@@ -149,7 +158,16 @@ async function runOne(mod: Mod, space: string, person: Blob, garment: Blob, cat:
         return await toDataUrl(await r.blob());
       }
     }
-    throw new Error(`${nice}: 결과 없이 끝남`);
+    // 진행 소식 없이 끝난 경우: 한 번에 받는 방식으로 다시
+    onStatus(`${nice}로 입히는 중`);
+    const res = (await (app as unknown as { predict: (e: string, d: unknown[]) => Promise<{ data: unknown }> }).predict(ep, inputs)) as { data: unknown };
+    onEvent?.(space, { predict: res });
+    const url = resultUrl(res?.data);
+    if (!url) throw new Error(`${nice}: 결과 없이 끝남`);
+    if (url.startsWith('data:')) return url;
+    const r = await fetch(url, token ? { headers: { Authorization: `Bearer ${token}` } } : undefined);
+    if (!r.ok) throw new Error(`${nice}: 결과 받기 실패 (${r.status})`);
+    return await toDataUrl(await r.blob());
   } finally {
     try { app.close?.(); } catch { /* 무시 */ }
   }
@@ -174,7 +192,7 @@ export async function tryOnHF(person: Blob, garment: Blob, category: TryOnCatego
         console.warn('[tryonHF]', space, m);
         errors.push(`${NICE[space] ?? space}: ${quotaMsg(m) ? '무료 사용량 초과' : m.slice(0, 80)}`);
         // 연결/버전 문제일 때만 다른 클라이언트로 재시도, 그 외(사용량 초과 등)는 다음 서버로
-        if (!/connect|config|metadata|load|fetch|protocol|version|json|api/i.test(m) || quotaMsg(m)) break;
+        if (quotaMsg(m)) break; // 사용량 초과면 다른 클라이언트로 해도 같음
       }
     }
   }

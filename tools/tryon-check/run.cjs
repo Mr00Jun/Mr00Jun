@@ -25,6 +25,9 @@ async function dl(space, p) {
   report.files = { idm: idm.slice(0, 40), cat: cat.slice(0, 80) };
   const human = idm.find((p) => /example\/human\//.test(p));
   const cloth = idm.find((p) => /example\/cloth\//.test(p));
+  const fashn = await tree('fashn-ai/fashn-vton-1.5').catch(() => []);
+  report.files.fashn = fashn.slice(0, 60);
+  const lowerF = fashn.find((p) => /pant|trouser|jean|bottom|skirt|short/i.test(p));
   const lower = cat.find((p) => /lower/i.test(p) && /condition|cloth/i.test(p));
   report.inputs = { human, cloth, lower };
   // 무료 피팅 Space 찾기: 인기순 + 지금 실행 중인지
@@ -43,7 +46,9 @@ async function dl(space, p) {
   try {
     if (human) imgs.person = await dl('yisol/IDM-VTON', human);
     if (cloth) imgs.top = await dl('yisol/IDM-VTON', cloth);
-    if (lower) imgs.bottom = await dl('zhengchong/CatVTON', lower);
+    if (lowerF) imgs.bottom = await dl('fashn-ai/fashn-vton-1.5', lowerF);
+    else if (lower) imgs.bottom = await dl('zhengchong/CatVTON', lower);
+    report.inputs.lowerF = lowerF;
   } catch (e) { report.dlErr = String(e); }
   for (const [k, v] of Object.entries(imgs)) fs.writeFileSync(path.join(OUT, `in_${k}.jpg`), v);
 
@@ -55,8 +60,9 @@ async function dl(space, p) {
   await p.waitForTimeout(1500);
   const extra = (process.env.EXTRA_SPACES || '').split(',').filter(Boolean).map((s) => ['tops', 'top', s]);
   const cases = [...extra,
+    ['tops', 'top', 'fashn-ai/fashn-vton-1.5'], ['tops', 'top', 'Nymbo/Virtual-Try-On'], ['tops', 'top', 'tonyassi/fashion-try-on'],
     ['tops', 'top', 'yisol/IDM-VTON'], ['tops', 'top', 'franciszzj/Leffa'], ['tops', 'top', 'Kwai-Kolors/Kolors-Virtual-Try-On'], ['tops', 'top', 'zhengchong/CatVTON'],
-    ['bottoms', 'bottom', 'franciszzj/Leffa'], ['bottoms', 'bottom', 'zhengchong/CatVTON'],
+    ['bottoms', 'bottom', 'fashn-ai/fashn-vton-1.5'], ['bottoms', 'bottom', 'franciszzj/Leffa'], ['bottoms', 'bottom', 'zhengchong/CatVTON'],
   ];
   for (const [category, g, space] of cases) {
     if (!imgs.person || !imgs[g]) { report.runs.push({ space, category, error: 'no input' }); continue; }
