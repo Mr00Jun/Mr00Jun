@@ -153,6 +153,7 @@ def train(data: Path, out_ply: Path, iters: int = 5000,
 
     bg = torch.ones(1, 3, device=dev)
     t0 = time.time()
+    save_every = int(os.environ.get("GS_SAVE_EVERY", "0"))
     order = torch.randperm(C).tolist()
     for step in range(iters):
         if not order:
@@ -193,6 +194,8 @@ def train(data: Path, out_ply: Path, iters: int = 5000,
         if report and (step % 50 == 0 or step == iters - 1):
             psnr = -10 * math.log10(max(1e-10, float(((pred.detach() - gt) ** 2).mean())))
             report(step + 1, iters, f"{step + 1}/{iters} · 선명도 {psnr:.1f}dB · 점 {len(params['means']):,}개 · {time.time() - t0:.0f}초")
+        if save_every and (step + 1) % save_every == 0 and step + 1 < iters:  # 중간 저장 (끊겨도 결과가 남게)
+            _save_ply(params, out_ply)
 
     _save_ply(params, out_ply)
     return {"gaussians": len(params["means"]), "seconds": round(time.time() - t0, 1), "frames": C}
