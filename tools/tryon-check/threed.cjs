@@ -31,7 +31,7 @@ const dl = async (space, p) => Buffer.from(await (await fetch(`https://huggingfa
     const r = await p.evaluate(async ({ space, img }) => {
       const ev = [];
       try {
-        const { Client, handle_file } = await import('@gradio/client');
+        const { Client, handle_file } = await (await import('/src/lib/tryonHF.ts')).gradioModule();
         const direct = `https://${space.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.hf.space`;
         const app = await Client.connect(space).catch(() => Client.connect(direct));
         const api = await app.view_api();

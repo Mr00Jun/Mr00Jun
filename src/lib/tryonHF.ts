@@ -227,3 +227,10 @@ export async function tryOnHF(person: Blob, garment: Blob | { cut: Blob; model?:
     `무료 서버들이 모두 바쁘거나 실패했어요.${quota ? '\n무료 사용량이 끝났다면 몇 시간 뒤 다시 하거나, 설정에서 Hugging Face 무료 계정 토큰을 넣으면 더 많이 쓸 수 있어요.' : ''}\n\n${errors.join('\n')}`,
   );
 }
+
+/** Gradio 클라이언트 모듈 (다른 무료 서버 호출용) */
+export async function gradioModule() {
+  const [m] = await loadClients();
+  if (!m) throw new Error('입어보기 모듈을 불러오지 못했어요');
+  return m;
+}
