@@ -51,6 +51,8 @@ async function dl(space, p) {
   try {
     if (human) imgs.person = await dl('yisol/IDM-VTON', human);
     if (cloth) imgs.top = await dl('yisol/IDM-VTON', cloth);
+    imgs.person = await dl('zhengchong/CatVTON', 'resource/demo/example/person/men/model_5.png');
+    for (const f of fashn.filter((p) => /garment\d/.test(p))) fs.writeFileSync(path.join(OUT, 'in_f_' + path.basename(f)), await dl('fashn-ai/fashn-vton-1.5', f));
     if (personFull) imgs.person2 = await dl('franciszzj/Leffa', personFull);
     if (lowerL) imgs.bottom = await dl('franciszzj/Leffa', lowerL);
     else if (lowerF) imgs.bottom = await dl('fashn-ai/fashn-vton-1.5', lowerF);
@@ -67,7 +69,7 @@ async function dl(space, p) {
   await p.waitForTimeout(1500);
   const extra = (process.env.EXTRA_SPACES || '').split(',').filter(Boolean).map((s) => ['tops', 'top', s]);
   const cases = [...extra,
-    ['tops', 'top', 'fashn-ai/fashn-vton-1.5'], ['tops', 'top', 'franciszzj/Leffa'],
+    ['tops', 'top', 'fashn-ai/fashn-vton-1.5'], ['tops', 'top', 'yisol/IDM-VTON'], ['tops', 'top', 'franciszzj/Leffa'],
     ['bottoms', 'bottom', 'fashn-ai/fashn-vton-1.5'], ['bottoms', 'bottom', 'franciszzj/Leffa'], ['bottoms', 'bottom', 'zhengchong/CatVTON'],
   ];
   for (const [category, g, space] of cases) {

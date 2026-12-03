@@ -129,7 +129,11 @@ const quotaMsg = (m: string) => /quota|exceeded|gpu.*limit|zerogpu|too many|rate
 async function runOne(mod: Mod, space: string, person: Blob, garment: Blob, cat: 'tops' | 'bottoms' | 'one-pieces', token: string | undefined, onStatus: (s: string) => void, onEvent?: (space: string, ev: unknown) => void) {
   const nice = NICE[space] ?? space;
   onStatus(`${nice} 서버 연결 중`);
-  const connect = () => mod.Client.connect(space, token ? { hf_token: token } : {});
+  const opt = token ? { hf_token: token } : {};
+  const direct = `https://${space.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.hf.space`;
+  let tries = 0;
+  // 서버 정보 조회가 막히면 서버 주소로 바로 연결
+  const connect = () => (tries++ === 0 ? mod.Client.connect(space, opt) : mod.Client.connect(direct, opt));
   // 잠든 서버를 깨우는 중이면 처음 연결이 실패하기도 함 → 잠깐 뒤 한 번 더
   const app = await connect().catch(async (e) => {
     if (!/metadata|config|503|502/i.test(String((e as Error)?.message ?? e))) throw e;
