@@ -30,12 +30,12 @@ type Mod = { Client: { connect: (ref: string, o?: Record<string, unknown>) => Pr
 
 /** 상의/하의/원피스별로 시도할 서버 순서 */
 const SPACES: Record<'tops' | 'bottoms' | 'one-pieces', string[]> = {
-  tops: ['yisol/IDM-VTON', 'Nymbo/Virtual-Try-On', 'fashn-ai/fashn-vton-1.5', 'franciszzj/Leffa', 'zhengchong/CatVTON'],
-  bottoms: ['fashn-ai/fashn-vton-1.5', 'franciszzj/Leffa', 'zhengchong/CatVTON'],
-  'one-pieces': ['fashn-ai/fashn-vton-1.5', 'franciszzj/Leffa', 'zhengchong/CatVTON'],
+  tops: ['yisol/IDM-VTON', 'Nymbo/Virtual-Try-On', 'fashn-ai/fashn-vton-1.5', 'Nymbo/fashn-vton-1.5', 'franciszzj/Leffa', 'levihsu/OOTDiffusion'],
+  bottoms: ['fashn-ai/fashn-vton-1.5', 'Nymbo/fashn-vton-1.5', 'merve/fashn-vton-1.5', 'franciszzj/Leffa', 'levihsu/OOTDiffusion', 'multimodalart/CatVTON-zerogpu'],
+  'one-pieces': ['fashn-ai/fashn-vton-1.5', 'Nymbo/fashn-vton-1.5', 'merve/fashn-vton-1.5', 'franciszzj/Leffa', 'levihsu/OOTDiffusion', 'multimodalart/CatVTON-zerogpu'],
 };
 const NICE: Record<string, string> = {
-  'fashn-ai/fashn-vton-1.5': 'FASHN', 'Nymbo/Virtual-Try-On': 'IDM-VTON(2)', 'yisol/IDM-VTON': 'IDM-VTON', 'franciszzj/Leffa': 'Leffa', 'Kwai-Kolors/Kolors-Virtual-Try-On': 'Kolors', 'zhengchong/CatVTON': 'CatVTON',
+  'fashn-ai/fashn-vton-1.5': 'FASHN', 'Nymbo/fashn-vton-1.5': 'FASHN(2)', 'merve/fashn-vton-1.5': 'FASHN(3)', 'levihsu/OOTDiffusion': 'OOTDiffusion', 'multimodalart/CatVTON-zerogpu': 'CatVTON', 'Nymbo/Virtual-Try-On': 'IDM-VTON(2)', 'yisol/IDM-VTON': 'IDM-VTON', 'franciszzj/Leffa': 'Leffa', 'Kwai-Kolors/Kolors-Virtual-Try-On': 'Kolors', 'zhengchong/CatVTON': 'CatVTON',
 };
 /** 엔드포인트 이름 우선순위 */
 const PREFER = ['/tryon', '/leffa_predict_vt', '/submit_function', '/predict', '/process'];
@@ -67,7 +67,7 @@ function pick(choices: string[], wants: string[]) {
 }
 
 /** 서버의 입력 목록에 맞춰 값 채우기 */
-export function buildInputs(params: Param[], person: unknown, personEditor: unknown, garment: unknown, cat: 'tops' | 'bottoms' | 'one-pieces') {
+export function buildInputs(params: Param[], person: unknown, personEditor: unknown, garment: unknown, cat: 'tops' | 'bottoms' | 'one-pieces', onModel = false) {
   const images = params.filter(isImage);
   // 옷 이미지: 이름에 garm/cloth/ref/garment, 아니면 두 번째 이미지
   const gIdx = images.findIndex((p) => /garm|cloth|ref|garment|vt_ref/.test(nameOf(p)));
@@ -83,7 +83,7 @@ export function buildInputs(params: Param[], person: unknown, personEditor: unkn
       const w = cat === 'tops' ? ['upper_body', 'upper', 'tops', 'upper body'] : cat === 'bottoms' ? ['lower_body', 'lower', 'bottoms', 'lower body'] : ['dresses', 'overall', 'one-pieces', 'dress'];
       return pick(ch, w) ?? w[0];
     }
-    if (/photo_type|photo type/.test(n)) return pick(ch, ['flat-lay', 'flat_lay', 'flat']) ?? 'flat-lay';
+    if (/photo_type|photo type/.test(n)) return onModel ? pick(ch, ['model']) ?? 'model' : pick(ch, ['flat-lay', 'flat_lay', 'flat']) ?? 'flat-lay';
     if (/model_type|model type/.test(n)) return pick(ch, [cat === 'tops' ? 'viton_hd' : 'dress_code']) ?? (cat === 'tops' ? 'viton_hd' : 'dress_code');
     if (/show_type|show type/.test(n)) return pick(ch, ['result only', 'result']) ?? p.parameter_default ?? 'result only';
     if (/garment_des|description|prompt|garment des/.test(n)) return cat === 'tops' ? 'a shirt' : cat === 'bottoms' ? 'pants' : 'an outfit';
@@ -114,11 +114,13 @@ async function toDataUrl(b: Blob) {
 }
 
 function resultUrl(data: unknown): string | null {
-  const first = Array.isArray(data) ? data[0] : data;
+  // 이미지 / [이미지, ...] / 갤러리 [[{image:{url}}]] 모두 처리
+  let first: unknown = data;
+  for (let k = 0; k < 3 && Array.isArray(first); k++) first = first[0];
   if (!first) return null;
   if (typeof first === 'string') return first;
-  const o = first as { url?: string; path?: string; composite?: { url?: string } };
-  return o.url ?? o.composite?.url ?? null;
+  const o = first as { url?: string; composite?: { url?: string }; image?: { url?: string } };
+  return o.url ?? o.composite?.url ?? o.image?.url ?? null;
 }
 
 /** API 목록을 숨긴 서버: 알려진 입력 순서 */
@@ -128,7 +130,7 @@ const HIDDEN: Record<string, { ep: string; inputs: (p: unknown, g: unknown) => u
 
 const quotaMsg = (m: string) => /quota|exceeded|gpu.*limit|zerogpu|too many|rate/i.test(m);
 
-async function runOne(mod: Mod, space: string, person: Blob, garment: Blob, cat: 'tops' | 'bottoms' | 'one-pieces', token: string | undefined, onStatus: (s: string) => void, onEvent?: (space: string, ev: unknown) => void) {
+async function runOne(mod: Mod, space: string, person: Blob, garmentIn: Blob | { cut: Blob; model?: Blob }, cat: 'tops' | 'bottoms' | 'one-pieces', token: string | undefined, onStatus: (s: string) => void, onEvent?: (space: string, ev: unknown) => void) {
   const nice = NICE[space] ?? space;
   onStatus(`${nice} 서버 연결 중`);
   const opt = token ? { hf_token: token } : {};
@@ -146,11 +148,14 @@ async function runOne(mod: Mod, space: string, person: Blob, garment: Blob, cat:
   try {
     const api = (await app.view_api()) as ApiInfo;
     onEvent?.(space, { api });
-    const pFile = mod.handle_file(person), gFile = mod.handle_file(garment);
-    const editor = { background: pFile, layers: [], composite: null };
     let ep = findEndpoint(api, cat);
+    // '모델 착용 사진'을 받는 서버(FASHN)에는 쇼핑몰 원본 사진을 그대로, 나머지는 배경 지운 옷만
+    const g = garmentIn instanceof Blob ? { cut: garmentIn } : garmentIn;
+    const onModel = !!(g.model && ep && api.named_endpoints[ep].parameters.some((p) => /photo_type|photo type/.test(nameOf(p))));
+    const pFile = mod.handle_file(person), gFile = mod.handle_file(onModel ? g.model! : g.cut);
+    const editor = { background: pFile, layers: [], composite: null };
     let inputs: unknown[];
-    if (ep) inputs = buildInputs(api.named_endpoints[ep].parameters, pFile, editor, gFile, cat);
+    if (ep) inputs = buildInputs(api.named_endpoints[ep].parameters, pFile, editor, gFile, cat, onModel);
     else if (HIDDEN[space]) { ep = HIDDEN[space].ep; inputs = HIDDEN[space].inputs(pFile, gFile); }
     else throw new Error(`${nice}: 입어보기 기능을 찾지 못함`);
     onEvent?.(space, { ep, inputs: inputs.map((x) => (x === pFile ? 'PERSON' : x === gFile ? 'GARMENT' : x === editor ? 'PERSON_EDITOR' : x)) });
@@ -190,7 +195,7 @@ async function runOne(mod: Mod, space: string, person: Blob, garment: Blob, cat:
  * person: 내 전신 사진, garment: 옷 (배경 지운 옷 그림이면 흰 배경에 얹어서 보냄)
  * 성공하면 결과 사진(dataURL), 모두 실패하면 이유를 모아 에러
  */
-export async function tryOnHF(person: Blob, garment: Blob, category: TryOnCategory, opts: { token?: string; onStatus?: (s: string) => void; only?: string[]; onEvent?: (space: string, ev: unknown) => void } = {}) {
+export async function tryOnHF(person: Blob, garment: Blob | { cut: Blob; model?: Blob }, category: TryOnCategory, opts: { token?: string; onStatus?: (s: string) => void; only?: string[]; onEvent?: (space: string, ev: unknown) => void } = {}) {
   const cat = category === 'auto' ? 'one-pieces' : category;
   const onStatus = opts.onStatus ?? (() => {});
   const clients = await loadClients();

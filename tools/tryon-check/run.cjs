@@ -73,7 +73,7 @@ async function dl(space, p) {
   await p.waitForTimeout(1500);
   const extra = (process.env.EXTRA_SPACES || '').split(',').filter(Boolean).map((s) => ['tops', 'top', s]);
   // 앱과 똑같이: 서버 순서대로 자동 시도 (space = 'auto')
-  const cases = [...extra, ...['Nymbo/fashn-vton-1.5', 'merve/fashn-vton-1.5', 'levihsu/OOTDiffusion', 'multimodalart/CatVTON-zerogpu', 'hmajid2301/fashn-vton-1.5'].map((s) => ['bottoms', 'bottom', s])];
+  const cases = [...extra, ['bottoms', 'bottom', 'Nymbo/fashn-vton-1.5'], ['bottoms', 'bottom', 'merve/fashn-vton-1.5'], ['bottoms', 'bottom', 'levihsu/OOTDiffusion']];
   for (const [category, g, space] of cases) {
     if (!imgs.person || !imgs[g]) { report.runs.push({ space, category, error: 'no input' }); continue; }
     const t0 = Date.now();
@@ -84,7 +84,7 @@ async function dl(space, p) {
       const who = 'person';
       const st = [];
       try {
-        const url = await tryOnHF(await blob(who), await blob(g), category, { only: space === 'auto' ? undefined : [space], onStatus: (s) => st.push(s), onEvent: (sp, e) => ev.push(JSON.stringify(e).slice(0, 4000)) });
+        const url = await tryOnHF(await blob(who), g === 'bottom' ? { cut: await blob(g), model: await blob(g) } : await blob(g), category, { only: space === 'auto' ? undefined : [space], onStatus: (s) => st.push(s), onEvent: (sp, e) => ev.push(JSON.stringify(e).slice(0, 4000)) });
         return { url, st, ev };
       } catch (e) { return { error: String(e.message || e), st, ev }; }
     }, { category, g, space, hasP2: !!imgs.person2 });

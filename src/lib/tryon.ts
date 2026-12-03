@@ -79,7 +79,8 @@ async function viaHF(cfg: TryOnConfig, req: TryOnRequest): Promise<string> {
   const { tryOnHF } = await import('./tryonHF');
   const toBlob = async (d: string) => (await fetch(await compact(d))).blob();
   req.onStatus?.('사진 준비 중');
-  return tryOnHF(await toBlob(req.person), await toBlob(req.garmentCut ?? req.garment), req.category, { token: cfg.hfToken || undefined, onStatus: req.onStatus });
+  const garment = req.garmentCut ? { cut: await toBlob(req.garmentCut), model: await toBlob(req.garment) } : { cut: await toBlob(req.garment) };
+  return tryOnHF(await toBlob(req.person), garment, req.category, { token: cfg.hfToken || undefined, onStatus: req.onStatus });
 }
 
 export async function tryOn(cfg: TryOnConfig, req: TryOnRequest): Promise<string> {
