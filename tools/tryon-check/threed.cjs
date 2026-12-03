@@ -26,10 +26,10 @@ const dl = async (space, p) => Buffer.from(await (await fetch(`https://huggingfa
   }, TOKEN);
   if (dressed.startsWith('data:')) fs.writeFileSync(path.join(OUT, 'dressed.png'), Buffer.from(dressed.split(',')[1], 'base64'));
   rep.dressed = dressed.slice(0, 80);
-  const spaces = (process.env.SPACES_3D || 'speridlabs/idol,Lingteng/LHMPP,fffiloni/PSHuman').split(',');
+  const spaces = (process.env.SPACES_3D || 'speridlabs/idol,Lingteng/LHMPP').split(',');
   for (const space of spaces) {
     const t0 = Date.now();
-    const r = await p.evaluate(async ({ space, img, token }) => {
+    const r = await p.evaluate(async ({ space, img, token, process_steps }) => {
       const ev = [];
       try {
         const { Client, handle_file } = await (await import('/src/lib/tryonHF.ts')).gradioModule();
@@ -38,7 +38,7 @@ const dl = async (space, p) => Buffer.from(await (await fetch(`https://huggingfa
         const app = await Client.connect(space, o).catch(() => Client.connect(direct, o));
         const api = await app.view_api();
         const eps = api.named_endpoints;
-        ev.push(JSON.stringify(Object.fromEntries(Object.entries(eps).map(([k, v]) => [k, v.parameters.map((x) => `${x.parameter_name}:${x.component}:${(x.python_type?.type || '').slice(0, 80)}:${JSON.stringify(x.parameter_default)}`)]))).slice(0, 3000));
+        ev.push(JSON.stringify(Object.fromEntries(Object.entries(eps).map(([k, v]) => [k, v.parameters.map((x) => `${x.parameter_name}:${x.component}:${(x.python_type?.type || '').slice(0, 80)}:${JSON.stringify(x.parameter_default)}`)]))).slice(0, 8000));
         const blob = await (await fetch(img)).blob();
         // 이미지 1장을 받는 첫 기능
         const ep = Object.keys(eps).find((k) => eps[k].parameters.some((x) => /Image/.test(x.component)) && eps[k].returns.some((x) => /Model3d|File|Video/.test(x.component)));
@@ -46,6 +46,8 @@ const dl = async (space, p) => Buffer.from(await (await fetch(`https://huggingfa
         const inputs = eps[ep].parameters.map((x) => {
           if (/Image/.test(x.component)) return handle_file(blob);
           if (/mode/.test(x.parameter_name)) return 'Real photo';
+          if (x.parameter_name === 'steps') return Number(process_steps);
+          if (x.parameter_name === 'gaussians') return '131,072';
           return x.parameter_has_default ? x.parameter_default : null;
         });
         ev.push(JSON.stringify({ ep, inputs: inputs.map((v) => (v && typeof v === 'object' ? 'IMG' : v)) }));
@@ -63,7 +65,7 @@ const dl = async (space, p) => Buffer.from(await (await fetch(`https://huggingfa
         }
         return { ev, files };
       } catch (e) { return { ev, error: String(e.message || e) }; }
-    }, { space, img: dressed.startsWith('data:') ? dressed : '/__person.jpg', token: TOKEN });
+    }, { space, img: dressed.startsWith('data:') ? dressed : '/__person.jpg', token: TOKEN, process_steps: process.env.STEPS || '20' });
     const rec = { space, sec: Math.round((Date.now() - t0) / 1000), error: r.error, ev: r.ev, files: [] };
     for (const f of r.files || []) {
       const name = `3d_${space.split('/')[1]}_${f.name}`.replace(/[^\w.\-]/g, '_');
