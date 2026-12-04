@@ -576,6 +576,7 @@ export default function App() {
         {(tab === 'closet' || tab === 'looks') && (
           <Closet mode={tab === 'looks' ? 'looks' : 'clothes'} items={closet} onChange={setCloset} looks={looks} onLooksChange={setLooks}
             myPhoto={myPhoto ?? defaultMyPhoto} onMyPhoto={setMyPhoto} tryCfg={tryCfg}
+            facePhoto={photos.face.front ?? null} profile={profile}
             bodyScan={bodyScan}
             onDressedDataset={(zip, label) => runInApp(`${label} 입은 실사 3D`, async () => zip, 4000, (ply) => applyBodyPly(ply, `${label} 입은 실사 3D`))}
             onShowLooks={() => setTab('looks')}

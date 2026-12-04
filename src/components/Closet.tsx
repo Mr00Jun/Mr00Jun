@@ -5,7 +5,8 @@ import { analyzeGarment, type GarmentKind } from '../lib/garment';
 import { photoTo3d, type Model3D } from '../lib/photoTo3d';
 import Model3DViewer from './Model3DViewer';
 import { tryOn, tryOnReady, type TryOnCategory, type TryOnConfig } from '../lib/tryon';
-import { CLOTH_CATEGORIES, type ClothCategory, type ClothItem, type Look } from '../lib/types';
+import { CLOTH_CATEGORIES, type ClothCategory, type ClothItem, type Look, type Profile } from '../lib/types';
+import { checkFullBody, makeFullBody, type FullBodyCheck } from '../lib/fullBody';
 import { buildBodyDataset, dressBodyScan, type BodyScanData } from '../lib/bodyScan';
 
 interface Props {
@@ -27,6 +28,9 @@ interface Props {
   onDressedDataset?: (zip: Uint8Array, label: string) => Promise<boolean>;
   /** 내 3D 아바타에 바로 입히기 (서버 없이) */
   onWear?: (item: ClothItem) => void;
+  /** 얼굴 스캔 정면 얼굴 (전신 사진 만들기용) */
+  facePhoto?: string | null;
+  profile?: Profile;
 }
 
 interface DraftPiece { image: string; name: string; category: ClothCategory; keep: boolean; box?: [number, number, number, number] }
@@ -37,7 +41,7 @@ const uid = () => crypto.randomUUID?.() ?? String(Date.now() + Math.random());
 
 const VIEWS_3D = 12;
 
-export default function Closet({ mode, onShowLooks, items, onChange, looks, onLooksChange, myPhoto, onMyPhoto, tryCfg, onOpenSettings, bodyScan, onDressedDataset, onWear }: Props) {
+export default function Closet({ mode, onShowLooks, items, onChange, looks, onLooksChange, myPhoto, onMyPhoto, tryCfg, onOpenSettings, bodyScan, onDressedDataset, onWear, facePhoto, profile }: Props) {
   const view = mode;
   const setView = (v: 'clothes' | 'looks') => { if (v === 'looks') onShowLooks(); };
   const [pickFor, setPickFor] = useState<ClothItem | null>(null);
@@ -47,6 +51,24 @@ export default function Closet({ mode, onShowLooks, items, onChange, looks, onLo
   const [capturing, setCapturing] = useState(false);
   const [fitting, setFitting] = useState<{ status: string; result?: string; itemIds: string[]; error?: string } | null>(null);
   const [chainPick, setChainPick] = useState(false);
+  // ---- 내 얼굴로 전신 사진 만들기 ----
+  const [fb, setFb] = useState<{ check?: FullBodyCheck; checking?: boolean; status?: string; result?: string; error?: string } | null>(null);
+  const openFullBody = async () => {
+    if (!profile) return;
+    setFb({ checking: true });
+    const check = await checkFullBody(facePhoto ?? null, profile);
+    setFb({ check });
+  };
+  const runFullBody = async () => {
+    if (!facePhoto || !profile) return;
+    setFb((f) => ({ ...f, status: '시작하는 중', error: undefined }));
+    try {
+      const r = await makeFullBody(facePhoto, profile, { token: tryCfg.hfToken || undefined, onStatus: (status) => setFb((f) => f && { ...f, status }) });
+      setFb((f) => ({ ...f, status: undefined, result: r.image }));
+    } catch (e) {
+      setFb((f) => ({ ...f, status: undefined, error: (e as Error).message }));
+    }
+  };
   const [m3d, setM3d] = useState<{ status: string; model?: Model3D; error?: string } | null>(null);
   const make3d = async (img: string) => {
     setM3d({ status: '준비 중' });
@@ -162,11 +184,60 @@ export default function Closet({ mode, onShowLooks, items, onChange, looks, onLo
             {myPhoto ? '이 사진에 옷을 입혀요' : '머리부터 발끝까지, 정면, 몸에 붙는 옷이면 결과가 가장 좋아요'}
           </span>
           {!tryOnReady(tryCfg) && <button className="link small" onClick={onOpenSettings}>실사 입어보기 설정하기 →</button>}
+          {profile && <button className="link small" onClick={openFullBody}>🪄 전신 사진이 없으면: 내 얼굴로 만들기 →</button>}
         </div>
         <input ref={meRef} type="file" accept="image/*" hidden onChange={async (e) => {
           const f = e.target.files?.[0]; if (f) onMyPhoto(await fileToDataUrl(f)); e.target.value = '';
         }} />
       </div>}
+
+      {fb && (
+        <div className="modal">
+          <div className="modal-head">
+            <button className="ghost" onClick={() => setFb(null)}>✕</button>
+            <strong>내 얼굴로 전신 사진 만들기</strong>
+            <span />
+          </div>
+          <div className="modal-body">
+            <p className="muted small">셀카 영상의 얼굴과 키·몸무게로, AI가 머리부터 발끝까지 나온 내 사진을 만들어요. 무료 AI 서버(InstantID 등)를 쓰고, 얼굴 사진이 그 서버로 보내져요.</p>
+            {fb.checking && <div className="fit-wait"><div className="spinner" /><p>만들 수 있는지 확인 중…</p></div>}
+            {fb.check && (
+              <>
+                <div className={fb.check.ok ? 'fb-signal ok' : 'fb-signal no'}>
+                  {fb.check.ok ? '● 지금 만들 수 있어요' : '● 지금은 만들 수 없어요'}
+                </div>
+                <ul className="fb-checks">
+                  {fb.check.items.map((it) => (
+                    <li key={it.label} className={it.ok ? 'ok' : 'no'}>
+                      <span>{it.ok ? (it.why ? '△' : '✓') : '✕'}</span>
+                      <div><b>{it.label}</b>{it.why && <div className="muted small">{it.why}</div>}</div>
+                    </li>
+                  ))}
+                </ul>
+                {!fb.result && !fb.status && (
+                  <div className="row-btns">
+                    {fb.check.ok
+                      ? <button className="primary" onClick={runFullBody}>만들기 (약 30초~1분)</button>
+                      : <button className="ghost" onClick={openFullBody}>다시 확인</button>}
+                  </div>
+                )}
+              </>
+            )}
+            {fb.status && <div className="fit-wait"><div className="spinner" /><p>{fb.status}…</p></div>}
+            {fb.error && <p className="status error" style={{ whiteSpace: 'pre-line' }}>{fb.error}</p>}
+            {fb.result && (
+              <>
+                <img className="fit-result" src={fb.result} alt="내 얼굴 전신 사진" />
+                <p className="muted small">AI가 만든 사진이라 얼굴·몸이 실제와 조금 다를 수 있어요.</p>
+                <div className="row-btns">
+                  <button className="primary" onClick={() => { onMyPhoto(fb.result!); setFb(null); }}>이 사진을 내 전신 사진으로</button>
+                  <button className="ghost" onClick={runFullBody}>다시 만들기</button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
 
       {view === 'clothes' && (
         <>

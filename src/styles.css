@@ -288,3 +288,12 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
 .train-sheet button { align-self: center; }
 
 .model3d { width: 100%; height: min(70vh, 560px); border-radius: 16px; overflow: hidden; background: radial-gradient(circle at 50% 40%, #2a2540, #0d0c14); touch-action: none; }
+
+.fb-signal { font-weight: 700; padding: 10px 14px; border-radius: 12px; margin: 10px 0; }
+.fb-signal.ok { background: rgba(60, 200, 120, 0.15); color: #3cc878; }
+.fb-signal.no { background: rgba(240, 80, 80, 0.15); color: #f06060; }
+.fb-checks { list-style: none; padding: 0; margin: 0 0 12px; display: grid; gap: 8px; }
+.fb-checks li { display: flex; gap: 10px; align-items: flex-start; }
+.fb-checks li > span { width: 20px; text-align: center; font-weight: 700; }
+.fb-checks li.ok > span { color: #3cc878; }
+.fb-checks li.no > span { color: #f06060; }
