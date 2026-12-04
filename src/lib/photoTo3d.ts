@@ -7,7 +7,7 @@ import { gradioModule } from './tryonHF';
 export interface Model3D { bytes: ArrayBuffer; name: string; kind: 'splat' | 'mesh' }
 
 /** 원본 → 같은 모델을 올린 다른 무료 서버들 (요청 GPU 시간이 짧은 곳은 계정 없이도 될 수 있음) */
-export const SPACES_3D = ['speridlabs/idol', 'prithivMLmods/idol-imagine-fast', 'BudgetAny/budget3d-idol', 'AmandaCat/idol-image-to-3d', 'akhaliq/idol-studio'];
+export const SPACES_3D = ['AmandaCat/idol-image-to-3d', 'speridlabs/idol', 'BudgetAny/budget3d-idol', 'prithivMLmods/idol-imagine-fast'];
 
 export async function photoTo3d(image: Blob, opts: { token?: string; onStatus?: (s: string) => void; spaces?: string[]; onEvent?: (ev: unknown) => void; overrides?: Record<string, unknown> } = {}): Promise<Model3D> {
   const errs: string[] = [];
@@ -37,7 +37,8 @@ async function one(SPACE: string, image: Blob, opts: { token?: string; onStatus?
   const inputs = eps[ep].parameters.map((x) => {
     if (/image/i.test(x.component)) return img;
     if (opts.overrides && x.parameter_name in opts.overrides) return opts.overrides[x.parameter_name];
-    if (/mode/i.test(x.parameter_name)) { const m = (x.python_type?.type ?? '').match(/'(Real[^']*)'/); return m ? m[1] : x.parameter_default; }
+    if (/^budget$/i.test(x.parameter_name)) return 1; // 품질 100%
+    if (/mode/i.test(x.parameter_name)) { const m = (x.python_type?.type ?? '').match(/'(real[^']*)'/i); return m ? m[1] : x.parameter_default; }
     return x.parameter_has_default ? x.parameter_default : null;
   });
   opts.onEvent?.({ space: SPACE, ep, inputs: inputs.map((v) => (v === img ? 'IMG' : v)), names: eps[ep].parameters.map((x) => `${x.parameter_name}:${(x.python_type?.type ?? '').slice(0, 50)}`), returns: eps[ep].returns.map((x) => x.component) });
