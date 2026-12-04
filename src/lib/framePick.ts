@@ -202,3 +202,40 @@ async function framesViaFfmpeg(
     ff.terminate();
   }
 }
+
+/**
+ * 브라우저가 못 여는 영상(삼성 '고효율 동영상' HEVC 등) → 앱 안에서 일반 mp4 로 변환 (휴대폰 안에서만, 전송 없음)
+ * 몸 인식용이라 작게(긴 변 960, 초당 15장) 만들어 빠르게.
+ */
+export async function toPlayableMp4(file: Blob, onProgress?: (msg: string) => void): Promise<Blob> {
+  const { FFmpeg } = await import('@ffmpeg/ffmpeg');
+  const ff = new FFmpeg();
+  ff.on('progress', ({ progress }) => {
+    if (progress >= 0 && progress <= 1) onProgress?.(`영상 변환 중… ${Math.round(progress * 100)}%`);
+  });
+  const base = `${location.origin}${import.meta.env.BASE_URL}ffmpeg`;
+  onProgress?.('이 폰 브라우저가 못 여는 영상 형식이라 변환해요… (처음 한 번 30MB 받기)');
+  await ff.load({ coreURL: `${base}/ffmpeg-core.js`, wasmURL: `${base}/ffmpeg-core.wasm` });
+  try {
+    await ff.writeFile('in.mp4', new Uint8Array(await file.arrayBuffer()));
+    await ff.exec(['-i', 'in.mp4', '-an', '-vf', "fps=15,scale='if(gt(iw,ih),960,-2)':'if(gt(iw,ih),-2,960)'", '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '23', '-pix_fmt', 'yuv420p', 'out.mp4']);
+    const data = await ff.readFile('out.mp4');
+    return new Blob([data as BlobPart], { type: 'video/mp4' });
+  } finally {
+    ff.terminate();
+  }
+}
+
+/** 이 브라우저가 영상을 열 수 있는지 (몇 초 안에 크기를 알 수 있으면 OK) */
+export function canPlay(file: Blob, ms = 8000): Promise<boolean> {
+  return new Promise((res) => {
+    const v = document.createElement('video');
+    const url = URL.createObjectURL(file);
+    const end = (ok: boolean) => { clearTimeout(t); URL.revokeObjectURL(url); v.removeAttribute('src'); res(ok); };
+    const t = setTimeout(() => end(false), ms);
+    v.muted = true; v.playsInline = true; v.preload = 'auto';
+    v.onloadeddata = () => end(!!v.videoWidth);
+    v.onerror = () => end(false);
+    v.src = url;
+  });
+}

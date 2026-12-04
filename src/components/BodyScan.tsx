@@ -38,12 +38,23 @@ export default function BodyScan({ onDone, onClose, file }: Props) {
   // 찍어 둔 영상 파일로 스캔 (카메라 대신)
   const [fileUrl, setFileUrl] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const pickFile = (f?: File) => {
+  const fileMode = useRef(false);
+  const pickFile = async (f?: Blob) => {
     if (!f) return;
+    fileMode.current = true;
     setError(null);
-    setFileUrl(URL.createObjectURL(f));
-    setMsg('영상 여는 중…');
     setStarted(true);
+    setMsg('영상 여는 중…');
+    let blob: Blob = f;
+    try {
+      const { canPlay, toPlayableMp4 } = await import('../lib/framePick');
+      if (!(await canPlay(f))) blob = await toPlayableMp4(f, setMsg);
+    } catch (e) {
+      console.warn('[bodyscan] convert', e);
+      setError('이 영상을 열 수 없어요. 카메라 설정에서 \'고효율 동영상\'을 끄고 다시 찍어 주세요.');
+      return;
+    }
+    setFileUrl(URL.createObjectURL(blob));
   };
   useEffect(() => { if (file) pickFile(file); }, [file]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
@@ -96,7 +107,8 @@ export default function BodyScan({ onDone, onClose, file }: Props) {
       const tick = () => {
         if (stop || done.current) return;
         const v = videoRef.current;
-        if (v && v.readyState >= 2 && v.videoWidth) {
+        // 영상 파일 모드인데 아직 변환 중이면 카메라 화면은 쓰지 않음
+        if (v && v.readyState >= 2 && v.videoWidth && !(fileMode.current && !v.src)) {
           if (work.width !== v.videoWidth) { work.width = v.videoWidth; work.height = v.videoHeight; }
           wctx.drawImage(v, 0, 0);
           const res = pl.detectForVideo(work, performance.now());

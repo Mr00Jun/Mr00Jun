@@ -26,6 +26,10 @@ function sharpness(ctx: CanvasRenderingContext2D, w: number, h: number) {
 }
 
 export async function bestBodyFrames(file: Blob, onProgress?: (m: string) => void, count = 3): Promise<BodyPick[]> {
+  {
+    const { canPlay, toPlayableMp4 } = await import('./framePick');
+    if (!(await canPlay(file))) file = await toPlayableMp4(file, onProgress);
+  }
   const url = URL.createObjectURL(file);
   const v = document.createElement('video');
   v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
