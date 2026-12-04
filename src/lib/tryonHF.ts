@@ -135,18 +135,27 @@ async function runOne(mod: Mod, space: string, person: Blob, garmentIn: Blob | {
   onStatus(`${nice} 서버 연결 중`);
   const opt = token ? { hf_token: token } : {};
   const direct = `https://${space.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.hf.space`;
-  let tries = 0;
-  // 서버 정보 조회가 막히면 서버 주소로 바로 연결
-  const connect = () => (tries++ === 0 ? mod.Client.connect(space, opt) : mod.Client.connect(direct, opt));
-  // 잠든 서버를 깨우는 중이면 처음 연결이 실패하기도 함 → 잠깐 뒤 한 번 더
-  const app = await connect().catch(async (e) => {
-    if (!/metadata|config|503|502/i.test(String((e as Error)?.message ?? e))) throw e;
-    onStatus(`${nice} 서버 깨우는 중`);
-    await new Promise((r) => setTimeout(r, 8000));
-    return connect();
-  });
+  const key = `${space}|${token ?? ''}`;
+  let cached = conns.get(key);
+  if (!cached) {
+    let tries = 0;
+    // 서버 정보 조회가 막히면 서버 주소로 바로 연결
+    const connect = () => (tries++ === 0 ? mod.Client.connect(space, opt) : mod.Client.connect(direct, opt));
+    cached = (async () => {
+      // 잠든 서버를 깨우는 중이면 처음 연결이 실패하기도 함 → 잠깐 뒤 한 번 더
+      const app = await connect().catch(async (e) => {
+        if (!/metadata|config|503|502/i.test(String((e as Error)?.message ?? e))) throw e;
+        onStatus(`${nice} 서버 깨우는 중`);
+        await new Promise((r) => setTimeout(r, 4000));
+        return connect();
+      });
+      return { app, api: (await app.view_api()) as ApiInfo };
+    })();
+    conns.set(key, cached);
+    cached.catch(() => conns.delete(key));
+  }
+  const { app, api } = await cached;
   try {
-    const api = (await app.view_api()) as ApiInfo;
     onEvent?.(space, { api });
     let ep = findEndpoint(api, cat);
     // '모델 착용 사진'을 받는 서버(FASHN)에는 쇼핑몰 원본 사진을 그대로, 나머지는 배경 지운 옷만
@@ -186,9 +195,31 @@ async function runOne(mod: Mod, space: string, person: Blob, garmentIn: Blob | {
     const r = await fetch(url, token ? { headers: { Authorization: `Bearer ${token}` } } : undefined);
     if (!r.ok) throw new Error(`${nice}: 결과 받기 실패 (${r.status})`);
     return await toDataUrl(await r.blob());
-  } finally {
-    try { app.close?.(); } catch { /* 무시 */ }
+  } catch (e) {
+    conns.delete(key); // 다음엔 새로 연결
+    throw e;
   }
+}
+
+/** 연결 + 기능 목록을 미리 받아 두기 (같은 서버를 다시 쓸 때 몇 초~수십 초 절약) */
+const conns = new Map<string, Promise<{ app: GClient; api: ApiInfo }>>();
+
+/** 입어보기 화면을 열 때 미리 서버를 깨우고 연결해 둠 → 실제 입히기가 빨라짐 */
+export async function warmUp(category: TryOnCategory, token?: string) {
+  const cat = category === 'auto' ? 'one-pieces' : category;
+  const [mod] = await loadClients();
+  if (!mod) return;
+  const space = SPACES[cat][0];
+  const key = `${space}|${token ?? ''}`;
+  if (conns.has(key)) return;
+  const opt = token ? { hf_token: token } : {};
+  const direct = `https://${space.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.hf.space`;
+  const p = (async () => {
+    const app = await mod.Client.connect(space, opt).catch(() => mod.Client.connect(direct, opt));
+    return { app, api: (await app.view_api()) as ApiInfo };
+  })();
+  conns.set(key, p);
+  p.catch(() => conns.delete(key));
 }
 
 /**

@@ -297,3 +297,8 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
 .fb-checks li > span { width: 20px; text-align: center; font-weight: 700; }
 .fb-checks li.ok > span { color: #3cc878; }
 .fb-checks li.no > span { color: #f06060; }
+
+.vpicks { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0 12px; }
+.vpick { display: flex; flex-direction: column; gap: 4px; padding: 0; background: none; border: 0; color: inherit; }
+.vpick img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 10px; background: #222; }
+.vpick:first-child img { outline: 2px solid var(--accent, #c9a2ff); }

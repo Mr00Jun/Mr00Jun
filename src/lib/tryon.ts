@@ -26,10 +26,10 @@ export interface TryOnRequest {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** 전송량을 줄이려고 긴 변 1280 으로 줄인 JPEG */
+/** 전송량을 줄이려고 긴 변 1024 로 줄인 JPEG (서버들은 어차피 768×1024 로 처리) */
 async function compact(src: string): Promise<string> {
   const img = await new Promise<HTMLImageElement>((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
-  const s = Math.min(1, 1280 / Math.max(img.width, img.height));
+  const s = Math.min(1, 1024 / Math.max(img.width, img.height));
   const c = document.createElement('canvas');
   c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
   const ctx = c.getContext('2d')!;
@@ -80,7 +80,17 @@ async function viaHF(cfg: TryOnConfig, req: TryOnRequest): Promise<string> {
   const toBlob = async (d: string) => (await fetch(await compact(d))).blob();
   req.onStatus?.('사진 준비 중');
   const garment = req.garmentCut ? { cut: await toBlob(req.garmentCut), model: await toBlob(req.garment) } : { cut: await toBlob(req.garment) };
-  return tryOnHF(await toBlob(req.person), garment, req.category, { token: cfg.hfToken || undefined, onStatus: req.onStatus });
+  const out = await tryOnHF(await toBlob(req.person), garment, req.category, { token: cfg.hfToken || undefined, onStatus: req.onStatus });
+  // 결과 얼굴이 뭉개졌으면 원래 내 얼굴로 (휴대폰 안에서)
+  req.onStatus?.('얼굴 다듬는 중');
+  const { keepFace } = await import('./faceFix');
+  return keepFace(req.person, out);
+}
+
+/** 입어보기 서버 미리 연결 (실패해도 무시) */
+export function warmTryOn(cfg: TryOnConfig, category: TryOnCategory) {
+  if (hasServer(cfg)) return;
+  import('./tryonHF').then((m) => m.warmUp(category, cfg.hfToken || undefined)).catch(() => {});
 }
 
 export async function tryOn(cfg: TryOnConfig, req: TryOnRequest): Promise<string> {

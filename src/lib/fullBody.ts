@@ -6,6 +6,7 @@
  * 만들기 전에 checkFullBody() 로 '지금 만들 수 있는지'와 못 만드는 이유를 알려줌
  */
 import type { Profile } from './types';
+import { headBox, cropSquare, pasteSquare } from './faceFix';
 import { gradioModule } from './tryonHF';
 
 type P = { parameter_name: string; component: string; parameter_default?: unknown; parameter_has_default?: boolean; python_type?: { type?: string } };
@@ -239,9 +240,16 @@ export async function makeFullBody(face: string, profile: Profile, opts: { token
   }
   opts.onStage1?.(body);
   let swapped = false;
-  const target = await (await fetch(body)).blob();
+  // 전신 사진에선 얼굴이 작아서 그대로 바꾸면 뭉개짐 → 머리 부분만 크게(512) 잘라 바꾸고 다시 붙임
+  const hb = await headBox(body).catch(() => null);
+  opts.onEvent?.({ head: hb });
+  const target = hb ? await cropSquare(body, hb, 512) : await (await fetch(body)).blob();
   for (const s of SWAP_SPACES) {
-    try { body = await swap(s, faceBlob, target, onStatus); swapped = true; opts.onEvent?.({ swap: s }); break; } catch (e) {
+    try {
+      const out = await swap(s, faceBlob, target, onStatus);
+      body = hb ? await pasteSquare(body!, out, hb) : out;
+      swapped = true; opts.onEvent?.({ swap: s }); break;
+    } catch (e) {
       opts.onEvent?.({ swap: s, error: String((e as Error)?.message ?? e) });
     }
   }

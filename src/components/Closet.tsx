@@ -1,10 +1,11 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import CameraCapture from './CameraCapture';
 import { fileToDataUrl, removeBackground } from '../lib/image';
 import { analyzeGarment, type GarmentKind } from '../lib/garment';
 import { photoTo3d, type Model3D } from '../lib/photoTo3d';
 import Model3DViewer from './Model3DViewer';
-import { tryOn, tryOnReady, type TryOnCategory, type TryOnConfig } from '../lib/tryon';
+import { tryOn, tryOnReady, warmTryOn, type TryOnCategory, type TryOnConfig } from '../lib/tryon';
+import { bestBodyFrames, type BodyPick } from '../lib/bodyFromVideo';
 import { CLOTH_CATEGORIES, type ClothCategory, type ClothItem, type Look, type Profile } from '../lib/types';
 import { checkFullBody, makeFullBody, type FullBodyCheck } from '../lib/fullBody';
 import { buildBodyDataset, dressBodyScan, type BodyScanData } from '../lib/bodyScan';
@@ -36,7 +37,7 @@ interface Props {
 interface DraftPiece { image: string; name: string; category: ClothCategory; keep: boolean; box?: [number, number, number, number] }
 
 const KIND_TO_CAT: Record<GarmentKind, ClothCategory> = { top: 'top', bottom: 'bottom', dress: 'dress' };
-const CAT_TO_TRYON: Partial<Record<ClothCategory, TryOnCategory>> = { top: 'tops', outer: 'tops', bottom: 'bottoms', dress: 'one-pieces' };
+const CAT_TO_TRYON: Partial<Record<ClothCategory, TryOnCategory>> = { top: 'tops', outer: 'tops', bottom: 'bottoms', set: 'one-pieces', dress: 'one-pieces' };
 const uid = () => crypto.randomUUID?.() ?? String(Date.now() + Math.random());
 
 const VIEWS_3D = 12;
@@ -81,6 +82,29 @@ export default function Closet({ mode, onShowLooks, items, onChange, looks, onLo
     }
   };
   const shopRef = useRef<HTMLInputElement>(null);
+  const vidRef = useRef<HTMLInputElement>(null);
+  // ---- 전신 영상 → 가장 좋은 전신 장면 ----
+  const [vpick, setVpick] = useState<{ status?: string; picks?: BodyPick[]; error?: string } | null>(null);
+  const fromVideo = async (f: File) => {
+    setVpick({ status: '영상 여는 중' });
+    try {
+      const picks = await bestBodyFrames(f, (status) => setVpick({ status }));
+      setVpick({ picks });
+    } catch (e) {
+      setVpick({ error: (e as Error).message });
+    }
+  };
+  // 입어보기 경과 시간
+  const [t0, setT0] = useState(0);
+  const [, tick] = useState(0);
+  const waiting = !!fitting && !fitting.result && !fitting.error;
+  useEffect(() => {
+    if (!waiting) return;
+    const id = setInterval(() => tick((x) => x + 1), 1000);
+    return () => clearInterval(id);
+  }, [waiting]);
+  // 옷장을 열면 입어보기 서버를 미리 깨워 둠 (첫 입히기가 빨라짐)
+  useEffect(() => { if (view === 'clothes' && myPhoto) warmTryOn(tryCfg, 'tops'); }, [view, myPhoto, tryCfg]);
   const meRef = useRef<HTMLInputElement>(null);
 
   // ---- 쇼핑몰 사진 → 옷만 자동 추출 ----
@@ -88,16 +112,18 @@ export default function Closet({ mode, onShowLooks, items, onChange, looks, onLo
     setBusy('옷을 찾는 중…');
     try {
       const r = await analyzeGarment(src);
+      const top = r.pieces.find((p) => p.kind === 'top'), bottom = r.pieces.find((p) => p.kind === 'bottom');
+      const setPiece = top && bottom ? await joinPieces(top, bottom) : null;
       setDraft({
         source: src,
-        message: r.message,
-        pieces: r.pieces.map((p) => ({
+        message: setPiece ? `${r.message} · 위아래 한 벌로 한 번에 입히려면 '상하의 세트'를 쓰세요` : r.message,
+        pieces: [...(setPiece ? [{ image: setPiece.image, box: setPiece.box, keep: true, category: 'set' as ClothCategory, name: '상하의 세트' }] : []), ...r.pieces.map((p) => ({
           image: p.image,
           box: p.box,
           keep: true,
           category: KIND_TO_CAT[p.kind],
           name: p.kind === 'top' ? '상의' : p.kind === 'bottom' ? '하의' : '원피스',
-        })),
+        }))],
       });
     } catch (e) {
       alert((e as Error).message);
@@ -126,6 +152,7 @@ export default function Closet({ mode, onShowLooks, items, onChange, looks, onLo
     if (!category) { alert('신발/액세서리는 아직 입어보기를 지원하지 않아요.'); return; }
     const itemIds = [...(base?.itemIds ?? []), item.id];
     setFitting({ status: '사진 보내는 중', itemIds });
+    setT0(Date.now());
     try {
       const result = await tryOn(tryCfg, {
         person, garment: item.source ?? item.image, garmentCut: item.image, category,
@@ -184,12 +211,45 @@ export default function Closet({ mode, onShowLooks, items, onChange, looks, onLo
             {myPhoto ? '이 사진에 옷을 입혀요' : '머리부터 발끝까지, 정면, 몸에 붙는 옷이면 결과가 가장 좋아요'}
           </span>
           {!tryOnReady(tryCfg) && <button className="link small" onClick={onOpenSettings}>실사 입어보기 설정하기 →</button>}
+          <button className="link small" onClick={() => vidRef.current?.click()}>🎥 전신 영상으로 올리기 →</button>
           {profile && <button className="link small" onClick={openFullBody}>🪄 전신 사진이 없으면: 내 얼굴로 만들기 →</button>}
         </div>
         <input ref={meRef} type="file" accept="image/*" hidden onChange={async (e) => {
           const f = e.target.files?.[0]; if (f) onMyPhoto(await fileToDataUrl(f)); e.target.value = '';
         }} />
+        <input ref={vidRef} type="file" accept="video/*" hidden onChange={(e) => {
+          const f = e.target.files?.[0]; if (f) fromVideo(f); e.target.value = '';
+        }} />
       </div>}
+
+      {vpick && (
+        <div className="modal">
+          <div className="modal-head">
+            <button className="ghost" onClick={() => setVpick(null)}>✕</button>
+            <strong>전신 영상에서 고르기</strong>
+            <span />
+          </div>
+          <div className="modal-body">
+            <p className="muted small">영상은 휴대폰 안에서만 살펴보고 어디에도 보내지 않아요. 머리부터 발끝까지 나온 정면 장면을 골라 드려요.</p>
+            {vpick.status && <div className="fit-wait"><div className="spinner" /><p>{vpick.status}…</p></div>}
+            {vpick.error && <p className="status error" style={{ whiteSpace: 'pre-line' }}>{vpick.error}</p>}
+            {vpick.picks && (
+              <>
+                <p className="muted small">가장 좋은 장면 {vpick.picks.length}개예요. 하나를 누르면 내 전신 사진이 돼요.</p>
+                <div className="vpicks">
+                  {vpick.picks.map((p, i) => (
+                    <button key={p.t} className="vpick" onClick={() => { onMyPhoto(p.image); setVpick(null); }}>
+                      <img src={p.image} alt={`장면 ${i + 1}`} />
+                      <span className="small">{i === 0 ? '⭐ 추천' : `${Math.round(p.t)}초`}</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+            {(vpick.error || vpick.picks) && <button className="ghost" onClick={() => vidRef.current?.click()}>다른 영상 고르기</button>}
+          </div>
+        </div>
+      )}
 
       {fb && (
         <div className="modal">
@@ -462,11 +522,25 @@ export default function Closet({ mode, onShowLooks, items, onChange, looks, onLo
             ) : fitting.error ? (
               <p className="status error">{fitting.error}</p>
             ) : (
-              <div className="fit-wait"><div className="spinner" /><p>{fitting.status}… (10~20초)</p></div>
+              <div className="fit-wait"><div className="spinner" /><p>{fitting.status}… <b>{Math.round((Date.now() - t0) / 1000)}초</b></p><p className="muted small">보통 30초~1분 · 서버가 자고 있으면 처음 한 번은 더 걸려요</p></div>
             )}
           </div>
         </div>
       )}
     </div>
   );
+}
+
+/** 상의 + 하의 조각을 원래 자리대로 합쳐 한 벌 그림으로 */
+async function joinPieces(a: { image: string; box: [number, number, number, number] }, b: { image: string; box: [number, number, number, number] }) {
+  const load = (src: string) => new Promise<HTMLImageElement>((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+  const [ia, ib] = await Promise.all([load(a.image), load(b.image)]);
+  const x0 = Math.min(a.box[0], b.box[0]), y0 = Math.min(a.box[1], b.box[1]);
+  const x1 = Math.max(a.box[0] + ia.width, b.box[0] + ib.width), y1 = Math.max(a.box[1] + ia.height, b.box[1] + ib.height);
+  const c = document.createElement('canvas');
+  c.width = x1 - x0; c.height = y1 - y0;
+  const ctx = c.getContext('2d')!;
+  ctx.drawImage(ib, b.box[0] - x0, b.box[1] - y0);
+  ctx.drawImage(ia, a.box[0] - x0, a.box[1] - y0);
+  return { image: c.toDataURL('image/png'), box: [x0, y0, a.box[2], a.box[3]] as [number, number, number, number] };
 }

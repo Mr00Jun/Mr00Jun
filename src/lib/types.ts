@@ -63,11 +63,12 @@ export interface AvatarStyle {
   underwearColor: string;
 }
 
-export type ClothCategory = 'top' | 'bottom' | 'outer' | 'dress' | 'shoes' | 'acc';
+export type ClothCategory = 'top' | 'bottom' | 'set' | 'outer' | 'dress' | 'shoes' | 'acc';
 
 export const CLOTH_CATEGORIES: Record<ClothCategory, string> = {
   top: '상의',
   bottom: '하의',
+  set: '상하의 세트',
   outer: '아우터',
   dress: '원피스',
   shoes: '신발',

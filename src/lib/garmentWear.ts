@@ -13,7 +13,7 @@ import { getPoseLandmarker } from './pose';
 import { analyzeGarment } from './garment';
 
 export function wearKind(c: ClothCategory): WornGarment['kind'] | null {
-  return c === 'top' || c === 'outer' ? 'top' : c === 'bottom' ? 'bottom' : c === 'dress' ? 'dress' : null;
+  return c === 'top' || c === 'outer' ? 'top' : c === 'bottom' ? 'bottom' : c === 'dress' || c === 'set' ? 'dress' : null;
 }
 
 /** 아바타 관절 (미터, 정면에서 본 x 오른쪽 + / y 위 +) */
