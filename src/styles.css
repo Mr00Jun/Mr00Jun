@@ -302,3 +302,4 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
 .vpick { display: flex; flex-direction: column; gap: 4px; padding: 0; background: none; border: 0; color: inherit; }
 .vpick img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 10px; background: #222; }
 .vpick:first-child img { outline: 2px solid var(--accent, #c9a2ff); }
+.row-btns.tight { gap: 6px; flex-wrap: nowrap; }

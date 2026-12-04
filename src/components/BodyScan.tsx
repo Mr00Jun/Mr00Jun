@@ -9,6 +9,8 @@ export interface BodyFrame {
 }
 
 interface Props {
+  /** 찍어 둔 영상 파일로 바로 시작 */
+  file?: File | null;
   onDone: (frames: BodyFrame[]) => void;
   onClose: () => void;
 }
@@ -22,7 +24,7 @@ const NEED = 20; // 24칸 중 이만큼 모이면 자동 완료
  * 전신 스캔: 도와주는 사람이 내 주위를 한 바퀴 돌며 찍거나,
  * 휴대폰을 세워두고 내가 제자리에서 천천히 한 바퀴 돈다. (팔을 살짝 벌리고 가만히)
  */
-export default function BodyScan({ onDone, onClose }: Props) {
+export default function BodyScan({ onDone, onClose, file }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [facing, setFacing] = useState<'environment' | 'user'>('environment');
   const [error, setError] = useState<string | null>(null);
@@ -43,6 +45,7 @@ export default function BodyScan({ onDone, onClose }: Props) {
     setMsg('영상 여는 중…');
     setStarted(true);
   };
+  useEffect(() => { if (file) pickFile(file); }, [file]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!fileUrl) return;
     const v = videoRef.current;
@@ -189,6 +192,9 @@ export default function BodyScan({ onDone, onClose }: Props) {
         </svg>
         <p className={`guide-msg ${ok ? 'ok' : ''}`}>{started ? (fileUrl && !msg.startsWith('완료') ? `영상 읽는 중 · ${msg}` : msg) : '준비되면 시작하거나 영상을 올려 주세요'}</p>
       </div>
+      {!fileUrl && (
+        <div className="shutter-row"><button className="ghost" onClick={() => fileRef.current?.click()}>🎞️ 찍어 둔 영상 올리기</button></div>
+      )}
       {started && filled.size >= 12 && !done.current && (
         <div className="shutter-row"><button className="ghost" onClick={finish}>여기까지로 만들기</button></div>
       )}

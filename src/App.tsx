@@ -56,6 +56,8 @@ export default function App() {
   const [showSplat, setShowSplat] = useState(true);
   const [bodyScanning, setBodyScanning] = useState(false);
   const [bodyScan, setBodyScan] = useState<BodyScanData | null>(null);
+  const [bodyFile, setBodyFile] = useState<File | null>(null);
+  const bodyFileRef = useRef<HTMLInputElement>(null);
   const [bodySplat, setBodySplat] = useState<ArrayBuffer | null>(null);
   const [bodyMsg, setBodyMsg] = useState<string | null>(null);
   const [looks, setLooks] = useState<Look[]>([]);
@@ -398,7 +400,8 @@ export default function App() {
           )}
         </div>
       )}
-      {bodyScanning && <BodyScan onDone={onBodyScanDone} onClose={() => setBodyScanning(false)} />}
+      {bodyScanning && <BodyScan file={bodyFile} onDone={onBodyScanDone} onClose={() => { setBodyScanning(false); setBodyFile(null); }} />}
+      <input ref={bodyFileRef} type="file" accept="video/*" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) { setBodyFile(f); setBodyScanning(true); } }} />
       {processing && (
         <div className="modal processing">
           <div className="spinner" />
@@ -525,8 +528,11 @@ export default function App() {
                 </div>
                 <div className={`check ${bodyDone ? 'done' : faceDone ? 'now' : ''}`}>
                   <span className="dot">{bodyDone ? '✓' : '2'}</span>
-                  <div><b>전신 스캔</b><span className="muted small">누가 내 주위를 한 바퀴 · 1분</span></div>
-                  <button className={bodyDone ? 'ghost small' : 'primary small'} disabled={!faceDone} onClick={() => setBodyScanning(true)}>{bodyDone ? '다시' : '시작'}</button>
+                  <div><b>전신 스캔</b><span className="muted small">한 바퀴 찍기 또는 찍어 둔 영상 올리기</span></div>
+                  <div className="row-btns tight">
+                    <button className={bodyDone ? 'ghost small' : 'primary small'} disabled={!faceDone} onClick={() => setBodyScanning(true)}>{bodyDone ? '다시' : '찍기'}</button>
+                    <button className="ghost small" disabled={!faceDone} onClick={() => bodyFileRef.current?.click()}>🎞️ 영상 올리기</button>
+                  </div>
                 </div>
                 <div className={`check ${realDone ? 'done' : faceDone && bodyDone ? 'now' : ''}`}>
                   <span className="dot">{realDone ? '✓' : '3'}</span>
@@ -634,6 +640,7 @@ export default function App() {
                 혼자라면 휴대폰을 세워두고 제자리에서 천천히 돌아도 돼요.
               </p>
               <button className="primary" onClick={() => setBodyScanning(true)}>🧍 {bodyScan ? '전신 다시 스캔' : '전신 스캔'}</button>
+              <button className="ghost" onClick={() => bodyFileRef.current?.click()}>🎞️ 찍어 둔 전신 영상 올리기</button>
               {bodyScan && <button className="primary train-btn" onClick={() => trainBodyInApp()}>✨ 앱에서 바로 전신 실사 만들기</button>}
               <div className="row-btns">
                 <button className="ghost" disabled={!bodyScan} onClick={async () => {
