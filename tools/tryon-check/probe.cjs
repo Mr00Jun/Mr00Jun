@@ -5,14 +5,14 @@ const OUT = process.argv[2] || 'tryon-out';
 fs.mkdirSync(OUT, { recursive: true });
 (async () => {
   const rep = { found: [], apis: {} };
-  const qs = (process.env.PROBE_QUERIES || 'LHM,PSHuman,human 3d,image to 3d human,avatar 3d,gaussian avatar,3d human,MagicMan,SiTH,Human3Diffusion,IDOL,PERSONA,turntable,360 human').split(',');
+  const qs = (process.env.PROBE_QUERIES || 'PuLID,InstantID,PhotoMaker,FaceID,InfiniteYou,UNO,consistent character,face to full body,ID customization,identity,face swap,EcomID,OmniGen,Kontext').split(',');
   for (const q of qs) {
     try {
       const r = await fetch(`https://huggingface.co/api/spaces?search=${encodeURIComponent(q)}&sort=likes&direction=-1&limit=15&expand[]=runtime&expand[]=likes`);
       for (const s of await r.json()) rep.found.push({ q, id: s.id, likes: s.likes, stage: s.runtime?.stage, hw: s.runtime?.hardware?.current });
     } catch (e) { rep.found.push({ q, err: String(e) }); }
   }
-  const running = [...new Map(rep.found.filter((s) => s.stage === 'RUNNING' && s.likes >= 5).map((s) => [s.id, s])).values()].slice(0, 25);
+  const running = [...new Map(rep.found.filter((s) => s.stage === 'RUNNING' && s.likes >= 5).map((s) => [s.id, s])).values()].slice(0, 30);
   const b = await chromium.launch();
   const p = await b.newPage();
   await p.goto('http://localhost:5199/');
