@@ -58,24 +58,31 @@ export async function bestBodyFrames(file: Blob, onProgress?: (m: string) => voi
       if (!p) { why('사람이 안 보여요'); continue; }
       const vis = (i: number) => (p[i].visibility ?? 1);
       // 머리(코)와 두 발목·발끝이 화면 안에 보여야 함
-      const need = [0, 11, 12, 23, 24, 27, 28];
-      if (need.some((i) => vis(i) < 0.5)) { why('머리부터 발끝까지 다 나오지 않았어요'); continue; }
-      const top = Math.min(p[0].y, p[2].y, p[5].y), bottom = Math.max(p[27].y, p[28].y, p[31]?.y ?? 0, p[32]?.y ?? 0);
-      if (top < 0.03 || bottom > 0.985) { why('머리나 발이 화면 끝에 잘렸어요'); continue; }
+      const need = [11, 12, 23, 24, 27, 28];
+      if (need.some((i) => vis(i) < 0.5)) { why('어깨부터 발끝까지 다 나오지 않았어요'); continue; }
+      const headTop = Math.min(p[0].y, p[2].y, p[5].y) - 0.05;
+      const headIn = vis(0) > 0.5 && headTop >= 0.01;
+      const shTop = Math.min(p[11].y, p[12].y);
+      const top = headIn ? headTop : shTop - 0.12, bottom = Math.max(p[27].y, p[28].y, p[31]?.y ?? 0, p[32]?.y ?? 0);
+      if (bottom > 0.985) { why('발이 화면 아래에 잘렸어요'); continue; }
+      if (!headIn && shTop < 0.03) { why('어깨가 화면 위에 잘렸어요'); continue; }
       const height = bottom - top;
       if (height < 0.45) { why('사람이 너무 작게 나왔어요 (더 가까이)'); continue; }
       // 정면: 어깨 폭이 넓을수록, 코가 어깨 가운데에 있을수록
       const shW = Math.abs(p[11].x - p[12].x) * c.width, hipW = Math.abs(p[23].x - p[24].x) * c.width;
       const bodyH = height * c.height;
-      const front = Math.min(1, shW / (bodyH * 0.22));
+      // 정면 정도: 3D 관절에서 어깨·엉덩이 선이 카메라와 나란할수록 1
+      const w = r.worldLandmarks?.[0];
+      const flat = (a: number, b: number) => (w ? Math.abs(w[a].x - w[b].x) / Math.max(1e-3, Math.hypot(w[a].x - w[b].x, w[a].z - w[b].z)) : 1);
+      const front = Math.min(Math.min(1, shW / (bodyH * 0.22)), (flat(11, 12) + flat(23, 24)) / 2);
       const mid = (p[11].x + p[12].x) / 2;
-      const center = 1 - Math.min(1, Math.abs(p[0].x - mid) / Math.max(0.01, Math.abs(p[11].x - p[12].x)));
-      if (front < 0.55 || p[11].x < p[12].x) { why('정면이 아니에요'); continue; }
+      const center = !headIn ? 0.5 : 1 - Math.min(1, Math.abs(p[0].x - mid) / Math.max(0.01, Math.abs(p[11].x - p[12].x)));
+      if (front < 0.75 || p[11].x < p[12].x) { why('정면이 아니에요'); continue; }
       // 팔이 몸에서 살짝 떨어졌는지 (손목이 엉덩이보다 바깥)
       const armsOut = Math.min(1, (Math.abs(p[15].x - p[16].x) * c.width) / Math.max(1, hipW * 1.6));
       sctx.drawImage(c, 0, 0, small.width, small.height);
       const sharp = Math.min(1, sharpness(sctx, small.width, small.height) / 40);
-      const score = front * 0.35 + center * 0.2 + armsOut * 0.15 + sharp * 0.2 + Math.min(1, height / 0.8) * 0.1;
+      const score = (headIn ? 0.25 : 0) + front * 0.35 + center * 0.2 + armsOut * 0.15 + sharp * 0.2 + Math.min(1, height / 0.8) * 0.1;
       picks.push({ image: c.toDataURL('image/jpeg', 0.92), score, t });
     }
     if (!picks.length) {

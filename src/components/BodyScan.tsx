@@ -104,8 +104,13 @@ export default function BodyScan({ onDone, onClose, file }: Props) {
           if (!p || !w) { setOk(false); setMsg('사람이 화면에 보이게 해 주세요'); }
           else {
             const vis = (i: number) => p[i].visibility ?? 1;
-            const top = Math.min(p[0].y, p[7].y, p[8].y) - 0.08, bottom = Math.max(p[29].y, p[30].y, p[31].y, p[32].y);
-            if (top < 0.01 || bottom > 0.99 || Math.max(vis(27), vis(28)) < 0.3) { setOk(false); setMsg('머리부터 발끝까지 화면에 다 들어오게 해 주세요'); }
+            const headTop = Math.min(p[0].y, p[7].y, p[8].y) - 0.08, bottom = Math.max(p[29].y, p[30].y, p[31].y, p[32].y);
+            // 얼굴은 얼굴 스캔에서 가져오므로, 머리가 살짝 잘려도 어깨부터 발까지 보이면 OK
+            const shTop = Math.min(p[11].y, p[12].y);
+            const headIn = headTop >= 0.01;
+            const top = headIn ? headTop : shTop - 0.12;
+            const bodyIn = headIn || (shTop > 0.03 && Math.min(vis(11), vis(12)) > 0.5);
+            if (!bodyIn || bottom > 0.99 || Math.max(vis(27), vis(28)) < 0.3) { setOk(false); setMsg('어깨부터 발끝까지 화면에 다 들어오게 해 주세요 (머리까지 나오면 더 좋아요)'); }
             else if (bottom - top < 0.55) { setOk(false); setMsg('조금 더 가까이 와 주세요 (몸이 화면 높이의 70% 정도)'); }
             else {
               setOk(true);
