@@ -27,6 +27,13 @@ const dl = async (space, p) => Buffer.from(await (await fetch(`https://huggingfa
   if (dressed.startsWith('data:')) fs.writeFileSync(path.join(OUT, 'dressed.png'), Buffer.from(dressed.split(',')[1], 'base64'));
   rep.dressed = dressed.slice(0, 80);
   // 앱 코드(photoTo3d)로 3D 만들기 — 서버/설정별로 각각
+  // 손질한 입력 사진도 저장
+  const prepped = await p.evaluate(async (img) => {
+    const { prepFor3d } = await import('/src/lib/photoTo3d.ts');
+    const b = await prepFor3d(await (await fetch(img)).blob());
+    return await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(b); });
+  }, dressed.startsWith('data:') ? dressed : '/__person.jpg');
+  fs.writeFileSync(path.join(OUT, 'prepped.png'), Buffer.from(prepped.split(',')[1], 'base64'));
   const variants = JSON.parse(process.env.VARIANTS || '[]');
   const list = variants.length ? variants : [{ space: 'BudgetAny/budget3d-idol' }];
   for (const v of list) {
