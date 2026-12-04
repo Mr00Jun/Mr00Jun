@@ -9,7 +9,7 @@ export interface Model3D { bytes: ArrayBuffer; name: string; kind: 'splat' | 'me
 /** 원본 → 같은 모델을 올린 다른 무료 서버들 (요청 GPU 시간이 짧은 곳은 계정 없이도 될 수 있음) */
 export const SPACES_3D = ['speridlabs/idol', 'prithivMLmods/idol-imagine-fast', 'BudgetAny/budget3d-idol', 'AmandaCat/idol-image-to-3d', 'akhaliq/idol-studio'];
 
-export async function photoTo3d(image: Blob, opts: { token?: string; onStatus?: (s: string) => void; spaces?: string[]; onEvent?: (ev: unknown) => void } = {}): Promise<Model3D> {
+export async function photoTo3d(image: Blob, opts: { token?: string; onStatus?: (s: string) => void; spaces?: string[]; onEvent?: (ev: unknown) => void; overrides?: Record<string, unknown> } = {}): Promise<Model3D> {
   const errs: string[] = [];
   for (const space of opts.spaces ?? SPACES_3D) {
     try { return await one(space, image, opts); } catch (e) {
@@ -22,7 +22,7 @@ export async function photoTo3d(image: Blob, opts: { token?: string; onStatus?: 
   throw new Error(`${quota ? '무료 GPU 사용 시간이 부족해요. 설정 → 입어보기 설정에 Hugging Face 무료 계정 토큰을 넣어 주세요.\n\n' : '3D 서버들이 모두 실패했어요.\n\n'}${errs.join('\n')}`);
 }
 
-async function one(SPACE: string, image: Blob, opts: { token?: string; onStatus?: (s: string) => void; onEvent?: (ev: unknown) => void }): Promise<Model3D> {
+async function one(SPACE: string, image: Blob, opts: { token?: string; onStatus?: (s: string) => void; onEvent?: (ev: unknown) => void; overrides?: Record<string, unknown> }): Promise<Model3D> {
   const onStatus = opts.onStatus ?? (() => {});
   const { Client, handle_file } = await gradioModule();
   onStatus(`3D 서버 연결 중 (${SPACE.split('/')[1]})`);
@@ -36,10 +36,11 @@ async function one(SPACE: string, image: Blob, opts: { token?: string; onStatus?
   const img = handle_file(image);
   const inputs = eps[ep].parameters.map((x) => {
     if (/image/i.test(x.component)) return img;
+    if (opts.overrides && x.parameter_name in opts.overrides) return opts.overrides[x.parameter_name];
     if (/mode/i.test(x.parameter_name)) { const m = (x.python_type?.type ?? '').match(/'(Real[^']*)'/); return m ? m[1] : x.parameter_default; }
     return x.parameter_has_default ? x.parameter_default : null;
   });
-  opts.onEvent?.({ space: SPACE, ep, inputs: inputs.map((v) => (v === img ? 'IMG' : v)) });
+  opts.onEvent?.({ space: SPACE, ep, inputs: inputs.map((v) => (v === img ? 'IMG' : v)), names: eps[ep].parameters.map((x) => `${x.parameter_name}:${(x.python_type?.type ?? '').slice(0, 50)}`), returns: eps[ep].returns.map((x) => x.component) });
   const job = app.submit(ep, inputs);
   let data: unknown = null;
   for await (const msg of job) {
@@ -51,7 +52,7 @@ async function one(SPACE: string, image: Blob, opts: { token?: string; onStatus?
       if (msg.position != null && msg.position > 0) onStatus(`3D 대기 중 · 앞에 ${msg.position}명`);
       else onStatus(`3D 만드는 중${msg.eta ? ` · 약 ${Math.ceil(msg.eta)}초` : ' · 2~3분'}`);
     }
-    if (msg.type === 'data') { data = msg.data; break; }
+    if (msg.type === 'data') { data = msg.data; opts.onEvent?.({ space: SPACE, data: JSON.stringify(msg.data).slice(0, 600) }); break; }
   }
   const list = Array.isArray(data) ? data : [data];
   const f = list.find((d) => d && typeof d === 'object' && 'url' in (d as object)) as { url: string; orig_name?: string } | undefined;

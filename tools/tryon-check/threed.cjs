@@ -26,27 +26,31 @@ const dl = async (space, p) => Buffer.from(await (await fetch(`https://huggingfa
   }, TOKEN);
   if (dressed.startsWith('data:')) fs.writeFileSync(path.join(OUT, 'dressed.png'), Buffer.from(dressed.split(',')[1], 'base64'));
   rep.dressed = dressed.slice(0, 80);
-  // 앱 코드(photoTo3d)로 3D 만들기
-  const t0 = Date.now();
-  const r = await p.evaluate(async ({ img, token }) => {
-    const st = [];
-    try {
-      const { photoTo3d } = await import('/src/lib/photoTo3d.ts');
-      const m = await photoTo3d(await (await fetch(img)).blob(), { token: token || undefined, onStatus: (s) => st.push(s), onEvent: (e) => st.push(JSON.stringify(e).slice(0, 400)) });
-      const a = new Uint8Array(m.bytes);
-      let s = '';
-      for (let i = 0; i < a.length; i += 32768) s += String.fromCharCode(...a.subarray(i, i + 32768));
-      return { name: m.name, kind: m.kind, b64: btoa(s), st };
-    } catch (e) { return { error: String(e.message || e), st }; }
-  }, { img: dressed.startsWith('data:') ? dressed : '/__person.jpg', token: TOKEN });
-  const rec = { space: 'speridlabs/idol', sec: Math.round((Date.now() - t0) / 1000), error: r.error, status: r.st, files: [] };
-  if (r.b64) {
-    const name = '3d_' + r.name.replace(/[^\w.\-]/g, '_');
-    fs.writeFileSync(path.join(OUT, name), Buffer.from(r.b64, 'base64'));
-    rec.files.push(name); rec.kind = r.kind;
+  // 앱 코드(photoTo3d)로 3D 만들기 — 서버/설정별로 각각
+  const variants = JSON.parse(process.env.VARIANTS || '[]');
+  const list = variants.length ? variants : [{ space: 'BudgetAny/budget3d-idol' }];
+  for (const v of list) {
+    const t0 = Date.now();
+    const r = await p.evaluate(async ({ img, token, v }) => {
+      const st = [];
+      try {
+        const { photoTo3d } = await import('/src/lib/photoTo3d.ts');
+        const m = await photoTo3d(await (await fetch(img)).blob(), { spaces: [v.space], overrides: v.over, token: token || undefined, onStatus: (s) => st.push(s), onEvent: (e) => st.push(JSON.stringify(e).slice(0, 900)) });
+        const a = new Uint8Array(m.bytes);
+        let s = '';
+        for (let i = 0; i < a.length; i += 32768) s += String.fromCharCode(...a.subarray(i, i + 32768));
+        return { name: m.name, kind: m.kind, b64: btoa(s), st };
+      } catch (e) { return { error: String(e.message || e), st }; }
+    }, { img: dressed.startsWith('data:') ? dressed : '/__person.jpg', token: TOKEN, v });
+    const rec = { v, sec: Math.round((Date.now() - t0) / 1000), error: r.error, status: r.st, files: [] };
+    if (r.b64) {
+      const name = `3d_${v.tag || v.space.split('/')[1]}_` + r.name.replace(/[^\w.\-]/g, '_');
+      fs.writeFileSync(path.join(OUT, name), Buffer.from(r.b64, 'base64'));
+      rec.files.push(name); rec.kind = r.kind;
+    }
+    console.log(JSON.stringify(rec).slice(0, 1500));
+    rep.runs.push(rec);
   }
-  console.log(JSON.stringify(rec).slice(0, 1500));
-  rep.runs.push(rec);
   await b.close();
   fs.writeFileSync(path.join(OUT, 'report3d.json'), JSON.stringify(rep, null, 1));
 })();

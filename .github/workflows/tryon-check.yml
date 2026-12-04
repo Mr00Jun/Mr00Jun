@@ -8,6 +8,9 @@ on:
       script:
         description: 'tools/tryon-check 안의 실행 파일'
         default: 'run.cjs'
+      variants:
+        description: '3D 점검 설정(JSON)'
+        default: '[]'
 
 permissions:
   contents: write
@@ -31,6 +34,7 @@ jobs:
         run: node tools/tryon-check/${{ inputs.script || 'run.cjs' }} tryon-out
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          VARIANTS: ${{ inputs.variants || '[]' }}
         continue-on-error: true
       - name: Upload results to release
         env:
