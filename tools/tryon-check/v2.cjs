@@ -25,7 +25,7 @@ const dl = async (space, p) => Buffer.from(await (await fetch(`${HF}/spaces/${sp
   await p.route('**/__outfit.jpg', (r) => r.fulfill({ body: outfit, contentType: 'image/jpeg' }));
   await p.goto('http://localhost:5199/');
   await p.waitForTimeout(1000);
-  const r = await p.evaluate(async (token) => {
+  const r = await p.evaluate(async ([token, env]) => {
     const out = { log: [] };
     const du = async (u) => { const bl = await (await fetch(u)).blob(); return await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(bl); }); };
     const personUrl = await du('/__person.png'), outfitUrl = await du('/__outfit.jpg');
@@ -33,7 +33,7 @@ const dl = async (space, p) => Buffer.from(await (await fetch(`${HF}/spaces/${sp
     const cfg = { provider: 'server', serverUrl: '', serverKey: '', hfToken: token || undefined };
     // 2) 상하의 세트
     let t = Date.now();
-    try {
+    if (!/fbonly/.test(env)) try {
       out.set = await tryOn(cfg, { person: personUrl, garment: outfitUrl, garmentCut: outfitUrl, category: 'one-pieces', onStatus: (s) => out.log.push('set: ' + s) });
     } catch (e) { out.setErr = String(e.message || e); }
     out.setSec = Math.round((Date.now() - t) / 1000);
@@ -53,7 +53,7 @@ const dl = async (space, p) => Buffer.from(await (await fetch(`${HF}/spaces/${sp
     out.fbSec = Math.round((Date.now() - t) / 1000);
     out.face = face;
     return out;
-  }, process.env.HF_TOKEN || '');
+  }, [process.env.HF_TOKEN || '', process.env.VARIANTS || '']);
   const save = (n, d) => d && d.startsWith('data:') && fs.writeFileSync(path.join(OUT, n), Buffer.from(d.split(',')[1], 'base64'));
   save('set_result.jpg', r.set); save('fb_stage1.png', r.stage1); save('fb_final.jpg', r.fb); save('fb_face.jpg', r.face);
   fs.writeFileSync(path.join(OUT, 'person.png'), person);

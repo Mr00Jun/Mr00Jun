@@ -33,8 +33,37 @@ export default function BodyScan({ onDone, onClose }: Props) {
   const [filled, setFilled] = useState<Set<number>>(new Set());
   const best = useRef(new Map<number, { f: BodyFrame; score: number }>());
   const done = useRef(false);
+  // 찍어 둔 영상 파일로 스캔 (카메라 대신)
+  const [fileUrl, setFileUrl] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const pickFile = (f?: File) => {
+    if (!f) return;
+    setError(null);
+    setFileUrl(URL.createObjectURL(f));
+    setMsg('영상 여는 중…');
+    setStarted(true);
+  };
+  useEffect(() => {
+    if (!fileUrl) return;
+    const v = videoRef.current;
+    if (!v) return;
+    v.srcObject = null;
+    v.src = fileUrl;
+    v.muted = true;
+    v.playbackRate = 0.5; // 천천히 재생해야 몸 인식이 모든 각도를 따라감
+    v.onloadedmetadata = () => { v.playbackRate = 0.5; v.play().catch(() => setError('영상을 재생하지 못했어요. mp4 영상을 올려 주세요.')); };
+    v.onerror = () => setError('이 영상은 열 수 없어요. 휴대폰 기본 카메라로 찍은 mp4 영상을 올려 주세요.');
+    v.onended = () => {
+      if (done.current) return;
+      const n = best.current.size;
+      if (n >= 8) finish();
+      else setError(`영상에서 몸 각도를 ${n}개밖에 못 찾았어요 (8개 이상 필요).\n\n· 머리부터 발끝까지 화면에 다 나오게\n· 휴대폰을 세워 두고 2~3m 떨어져서\n· 제자리에서 천천히 한 바퀴 (10~20초)\n찍은 영상을 올려 주세요.`);
+    };
+    return () => { URL.revokeObjectURL(fileUrl); };
+  }, [fileUrl]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
+    if (fileUrl) return;
     let stream: MediaStream | null = null, stopped = false;
     navigator.mediaDevices?.getUserMedia({ video: { facingMode: facing, width: { ideal: 1920 }, height: { ideal: 1440 } }, audio: false })
       .then((s) => {
@@ -46,7 +75,7 @@ export default function BodyScan({ onDone, onClose }: Props) {
     if (!navigator.mediaDevices) setError('이 브라우저에서는 카메라를 쓸 수 없어요.');
     getPoseLandmarker('VIDEO').catch(() => {});
     return () => { stopped = true; stream?.getTracks().forEach((t) => t.stop()); };
-  }, [facing]);
+  }, [facing, fileUrl]);
 
   const finish = () => {
     if (done.current) return;
@@ -124,7 +153,13 @@ export default function BodyScan({ onDone, onClose }: Props) {
         <button className="ghost" onClick={() => setFacing((f) => (f === 'user' ? 'environment' : 'user'))} aria-label="카메라 전환">⟲</button>
       </div>
       <div className="camera-box tall">
-        {error ? <div className="camera-error">{error}</div> : <video ref={videoRef} playsInline muted className={facing === 'user' ? 'mirror' : ''} />}
+        {error ? (
+          <div className="camera-error" style={{ whiteSpace: 'pre-line' }}>
+            {error}
+            <div className="row-btns" style={{ marginTop: 12 }}><button className="primary" onClick={() => fileRef.current?.click()}>🎞️ 영상 파일 올리기</button></div>
+          </div>
+        ) : <video ref={videoRef} playsInline muted className={facing === 'user' && !fileUrl ? 'mirror' : ''} />}
+        <input ref={fileRef} type="file" accept="video/*" hidden onChange={(e) => { pickFile(e.target.files?.[0]); e.target.value = ''; }} />
         {!error && <div className={`guide-body ${ok ? 'ok' : ''}`} />}
         {countdown !== null && <div className="countdown">{countdown}</div>}
         {!started && countdown === null && !error && (
@@ -138,6 +173,8 @@ export default function BodyScan({ onDone, onClose }: Props) {
               <button className="primary" onClick={() => start(0)}>찍어줄 사람 있음</button>
               <button className="ghost" onClick={() => { setFacing('user'); start(8); }}>혼자 (8초 후 시작)</button>
             </div>
+            <button className="ghost wide" onClick={() => fileRef.current?.click()}>🎞️ 찍어 둔 영상 올리기</button>
+            <span className="muted small">한 바퀴 도는 전신 영상 · 휴대폰 안에서만 처리하고 어디에도 보내지 않아요</span>
           </div>
         )}
       </div>
@@ -150,7 +187,7 @@ export default function BodyScan({ onDone, onClose }: Props) {
           ))}
           <text x="50" y="55" textAnchor="middle">{filled.size}/{BINS.length}</text>
         </svg>
-        <p className={`guide-msg ${ok ? 'ok' : ''}`}>{started ? msg : '준비되면 시작을 눌러 주세요'}</p>
+        <p className={`guide-msg ${ok ? 'ok' : ''}`}>{started ? (fileUrl && !msg.startsWith('완료') ? `영상 읽는 중 · ${msg}` : msg) : '준비되면 시작하거나 영상을 올려 주세요'}</p>
       </div>
       {started && filled.size >= 12 && !done.current && (
         <div className="shutter-row"><button className="ghost" onClick={finish}>여기까지로 만들기</button></div>

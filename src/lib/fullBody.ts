@@ -13,7 +13,8 @@ type P = { parameter_name: string; component: string; parameter_default?: unknow
 type Api = { named_endpoints: Record<string, { parameters: P[]; returns: { component: string }[] }> };
 
 export const GEN_SPACES = ['InstantX/InstantID', 'TencentARC/PhotoMaker-V2'];
-export const SWAP_SPACES = ['tonyassi/face-swap', 'V0pr0S/ComfyUI-Reactor-Fast-Face-Swap-CPU', 'felixrosberg/face-swap'];
+/** 얼굴 보정(복원) 기능이 있는 곳 먼저 — 보정 없는 곳은 얼굴이 흐려짐 */
+export const SWAP_SPACES = ['V0pr0S/ComfyUI-Reactor-Fast-Face-Swap-CPU', 'felixrosberg/face-swap', 'tonyassi/face-swap'];
 
 export interface CheckItem { label: string; ok: boolean; why?: string }
 export interface FullBodyCheck { ok: boolean; items: CheckItem[] }
@@ -247,6 +248,10 @@ export async function makeFullBody(face: string, profile: Profile, opts: { token
   for (const s of SWAP_SPACES) {
     try {
       const out = await swap(s, faceBlob, target, onStatus);
+      // 바꾼 얼굴이 원래보다 많이 흐리면(깨짐) 쓰지 않음
+      const [a, b] = await Promise.all([sharpOf(target), sharpOf(out)]);
+      opts.onEvent?.({ swap: s, sharpBefore: a, sharpAfter: b });
+      if (b < a * 0.6) throw new Error(`얼굴이 흐려짐 (${b.toFixed(1)} < ${a.toFixed(1)})`);
       body = hb ? await pasteSquare(body!, out, hb) : out;
       swapped = true; opts.onEvent?.({ swap: s }); break;
     } catch (e) {
@@ -254,4 +259,24 @@ export async function makeFullBody(face: string, profile: Profile, opts: { token
     }
   }
   return { image: body!, swapped };
+}
+
+/** 선명도: 256 크기로 줄인 그림의 밝기 변화량 */
+async function sharpOf(src: Blob | string): Promise<number> {
+  const bmp = await createImageBitmap(typeof src === 'string' ? await (await fetch(src)).blob() : src);
+  const n = 256;
+  const c = document.createElement('canvas');
+  c.width = c.height = n;
+  const ctx = c.getContext('2d', { willReadFrequently: true })!;
+  // 얼굴 가운데만 (머리 상자의 가운데 50%)
+  ctx.drawImage(bmp, bmp.width * 0.25, bmp.height * 0.25, bmp.width * 0.5, bmp.height * 0.5, 0, 0, n, n);
+  const d = ctx.getImageData(0, 0, n, n).data;
+  let sum = 0, k = 0;
+  for (let y = 1; y < n - 1; y++) for (let x = 1; x < n - 1; x++) {
+    const g = (i: number) => d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11;
+    const i = (y * n + x) * 4;
+    const lap = 4 * g(i) - g(i - 4) - g(i + 4) - g(i - n * 4) - g(i + n * 4);
+    sum += lap * lap; k++;
+  }
+  return Math.sqrt(sum / k);
 }
