@@ -4,6 +4,9 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { Model3D } from '../lib/photoTo3d';
 
+/** IDOL 결과 좌표(y 아래, 옆을 봄) → 정면이 카메라를 보게 */
+const YAW = -Math.PI / 2;
+
 export default function Model3DViewer({ model, autoRotate = true }: { model: Model3D; autoRotate?: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -46,8 +49,8 @@ export default function Model3DViewer({ model, autoRotate = true }: { model: Mod
         await m.initialized;
         if (disposed) return;
         const box = m.getBoundingBox ? m.getBoundingBox() : new THREE.Box3(new THREE.Vector3(-0.5, -1, -0.5), new THREE.Vector3(0.5, 1, 0.5));
-        // 사람이 거꾸로 서 있으면(위아래 반대 좌표) 뒤집기
-        if (box.max.y - box.min.y < box.max.z - box.min.z) m.rotation.x = -Math.PI / 2;
+        // IDOL 결과는 카메라 좌표(y 아래, 옆을 봄) → 똑바로 세우고 정면이 보이게
+        m.rotation.set(Math.PI, YAW, 0, 'YXZ');
         m.updateMatrixWorld();
         fit(new THREE.Box3().copy(box).applyMatrix4(m.matrixWorld));
       }
