@@ -11,7 +11,7 @@ import { gradioModule } from './tryonHF';
 type P = { parameter_name: string; component: string; parameter_default?: unknown; parameter_has_default?: boolean; python_type?: { type?: string } };
 type Api = { named_endpoints: Record<string, { parameters: P[]; returns: { component: string }[] }> };
 
-export const GEN_SPACES = ['TencentARC/PhotoMaker-V2', 'InstantX/InstantID'];
+export const GEN_SPACES = ['InstantX/InstantID', 'TencentARC/PhotoMaker-V2'];
 export const SWAP_SPACES = ['tonyassi/face-swap', 'V0pr0S/ComfyUI-Reactor-Fast-Face-Swap-CPU', 'felixrosberg/face-swap'];
 
 export interface CheckItem { label: string; ok: boolean; why?: string }
@@ -19,12 +19,33 @@ export interface FullBodyCheck { ok: boolean; items: CheckItem[] }
 
 /** 서버 상태 (실행 중인지) — Hugging Face 공개 정보 */
 async function spaceRunning(id: string): Promise<boolean> {
-  try {
-    const r = await fetch(`https://huggingface.co/api/spaces/${id}?expand[]=runtime`);
-    if (!r.ok) return false;
-    const j = await r.json();
-    return j?.runtime?.stage === 'RUNNING';
-  } catch { return false; }
+  // 서버 자체의 설정 주소가 응답하면 작동 중 (브라우저에서 바로 확인 가능)
+  const sub = `https://${id.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.hf.space`;
+  for (const u of [`${sub}/config`, `${sub}/gradio_api/info`]) {
+    try {
+      const ctl = new AbortController();
+      const t = setTimeout(() => ctl.abort(), 12000);
+      const r = await fetch(u, { signal: ctl.signal });
+      clearTimeout(t);
+      if (r.ok) return true;
+    } catch { /* 다음 */ }
+  }
+  return false;
+}
+
+/** 전신 구도 안내 그림: 흰 화면 위쪽 가운데에 얼굴을 작게 → InstantID 가 그 자리에 얼굴을 두고 전신을 그림 */
+async function fullBodyLayout(face: Blob): Promise<Blob> {
+  const img = await createImageBitmap(face);
+  const W = 768, H = 1152;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const x = c.getContext('2d')!;
+  x.fillStyle = '#fff';
+  x.fillRect(0, 0, W, H);
+  const fh = H * 0.13; // 얼굴(+머리) 높이 ≈ 전신의 1/7.5
+  const fw = (fh * img.width) / img.height;
+  x.drawImage(img, (W - fw) / 2, H * 0.04, fw, fh);
+  return await new Promise<Blob>((r) => c.toBlob((b) => r(b!), 'image/jpeg', 0.95));
 }
 
 /** 얼굴 사진이 쓸 만한지: 크기·밝기 (얼굴 검출은 영상 스캔 때 이미 함) */
@@ -113,7 +134,14 @@ async function run(space: string, build: (eps: Api['named_endpoints'], file: (b:
       return blobToDataUrl(await r.blob());
     }
   }
-  throw new Error(`${nice}: 결과 없이 끝남`);
+  // 진행 소식 없이 끝나면 한 번에 받는 방식으로
+  const res = await (app as unknown as { predict: (e: string, d: unknown[]) => Promise<{ data: unknown }> }).predict(plan.ep, plan.inputs);
+  const u = firstUrl(res?.data);
+  if (!u) throw new Error(`${nice}: 결과 없이 끝남`);
+  if (u.startsWith('data:')) return u;
+  const r = await fetch(u, token ? { headers: { Authorization: `Bearer ${token}` } } : undefined);
+  if (!r.ok) throw new Error(`${nice}: 결과 받기 실패 (${r.status})`);
+  return blobToDataUrl(await r.blob());
 }
 
 const NEG = 'cropped, close-up, portrait, half body, missing legs, missing feet, cut off, out of frame, multiple people, nsfw, nude, deformed, cartoon, anime, illustration, blurry, extra limbs';
@@ -147,16 +175,20 @@ async function generate(space: string, face: Blob, p: Profile, token: string | u
       };
     }, token, onStatus, '전신 사진(PhotoMaker)');
   }
+  const layout = await fullBodyLayout(face);
   return run(space, (eps, file) => {
     const ep = eps['/generate_image'] ? '/generate_image' : null;
     if (!ep) return null;
-    const f = file(face);
+    const f = file(face), lay = file(layout);
     return {
       ep,
       inputs: eps[ep].parameters.map((x) => {
         const n = x.parameter_name;
         if (n === 'face_image_path') return f;
-        if (n === 'pose_image_path') return null;
+        if (n === 'pose_image_path') return lay;
+        if (n === 'controlnet_selection') return [];
+        if (n === 'identitynet_strength_ratio') return 0.8;
+        if (n === 'adapter_strength_ratio') return 0.8;
         if (n === 'prompt') return `a ${text}, ${scene}`;
         if (n === 'negative_prompt') return NEG;
         if (n === 'style_name') return '(No style)';
