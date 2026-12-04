@@ -92,7 +92,7 @@ async function one(SPACE: string, image: Blob, opts: { token?: string; onStatus?
     if (/image/i.test(x.component)) return img;
     if (opts.overrides && x.parameter_name in opts.overrides) return opts.overrides[x.parameter_name];
     if (/^budget$/i.test(x.parameter_name)) return 1; // 품질 100%
-    if (/mode/i.test(x.parameter_name)) { const want = (opts.overrides?.__mode as string) ?? 'synthetic'; const m = (x.python_type?.type ?? '').match(new RegExp(`'(${want}[^']*)'`, 'i')); return m ? m[1] : x.parameter_default; }
+    if (/mode/i.test(x.parameter_name)) { const want = (opts.overrides?.__mode as string) ?? 'real'; /* 사진 손질 후엔 실사 모드가 뒷모습·다리가 더 깨끗 */ const m = (x.python_type?.type ?? '').match(new RegExp(`'(${want}[^']*)'`, 'i')); return m ? m[1] : x.parameter_default; }
     return x.parameter_has_default ? x.parameter_default : null;
   });
   opts.onEvent?.({ space: SPACE, ep, inputs: inputs.map((v) => (v === img ? 'IMG' : v)), names: eps[ep].parameters.map((x) => `${x.parameter_name}:${(x.python_type?.type ?? '').slice(0, 50)}`), returns: eps[ep].returns.map((x) => x.component) });

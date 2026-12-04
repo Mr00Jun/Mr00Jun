@@ -26,7 +26,7 @@ export default function Model3DViewer({ model, autoRotate = true }: { model: Mod
     let disposed = false;
     const fit = (box: THREE.Box3) => {
       const c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3());
-      const d = Math.max(s.y, s.x) / (2 * Math.tan((camera.fov * Math.PI) / 360)) * 1.25;
+      const d = Math.max(s.y, s.x) / (2 * Math.tan((camera.fov * Math.PI) / 360)) * 1.08;
       camera.position.set(c.x, c.y, c.z + d);
       controls.target.copy(c);
       controls.update();
