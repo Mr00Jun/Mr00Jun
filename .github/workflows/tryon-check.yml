@@ -11,6 +11,9 @@ on:
       variants:
         description: '3D 점검 설정(JSON)'
         default: '[]'
+      person:
+        description: '예시 사람 사진 경로 (CatVTON 예시)'
+        default: ''
 
 permissions:
   contents: write
@@ -35,6 +38,7 @@ jobs:
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           VARIANTS: ${{ inputs.variants || '[]' }}
+          PERSON: ${{ inputs.person }}
         continue-on-error: true
       - name: Upload results to release
         env:

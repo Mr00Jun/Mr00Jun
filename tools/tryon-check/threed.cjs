@@ -10,7 +10,7 @@ const dl = async (space, p) => Buffer.from(await (await fetch(`https://huggingfa
 (async () => {
   const TOKEN = process.env.HF_TOKEN || '';
   const rep = { runs: [], hasToken: !!TOKEN };
-  const person = await dl('zhengchong/CatVTON', 'resource/demo/example/person/men/model_5.png');
+  const person = await dl('zhengchong/CatVTON', process.env.PERSON || 'resource/demo/example/person/men/model_5.png');
   const top = await dl('fashn-ai/fashn-vton-1.5', 'assets/examples/garment7.jpg');
   const b = await chromium.launch();
   const p = await b.newPage();
