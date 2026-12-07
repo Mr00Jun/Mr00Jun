@@ -22,25 +22,75 @@ export interface BodyScanData {
 const cross = (a: number[], b: number[]) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const norm = (a: number[]) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
 
-export async function maskOf(canvas: HTMLCanvasElement): Promise<string | undefined> {
+/**
+ * 사람 영역 마스크 (Brush: 흰색 = 사용, 검정 = 무시).
+ * pts(이 프레임의 관절)가 있으면 그 관절이 있는 덩어리만 남김 → 뒤에 있는 다른 사람·가구 조각이 섞이지 않음.
+ * 관절 대부분이 마스크 밖이면(엉뚱한 사람을 잡음) undefined → 이 프레임은 학습에서 뺌.
+ */
+export async function maskOf(canvas: HTMLCanvasElement, pts?: number[]): Promise<string | undefined> {
   try {
-    const pl = await getPoseLandmarker('IMAGE');
-    const res = pl.detect(canvas);
-    const m = res.segmentationMasks?.[0];
-    if (!m) return undefined;
-    const d = m.getAsFloat32Array();
+    const { getSegmenter } = await import('./garment');
+    const seg = await getSegmenter();
+    const res = seg.segment(canvas);
+    const ms = res.confidenceMasks;
+    if (!ms?.[0]) return undefined;
+    const mw = ms[0].width, mh = ms[0].height;
+    // 머리카락 + 피부 + 얼굴 + 옷 만 (발밑 매트·소품 같은 '기타'는 뺌)
+    const parts = [1, 2, 3, 4].map((k) => ms[k]?.getAsFloat32Array()).filter(Boolean) as Float32Array[];
+    const bgd = ms[0].getAsFloat32Array();
+    res.close?.();
+    const on = new Uint8Array(mw * mh);
+    for (let i = 0; i < bgd.length; i++) {
+      let pv = 0;
+      for (const a of parts) pv += a[i];
+      on[i] = (parts.length ? pv > 0.5 : bgd[i] < 0.5) ? 1 : 0;
+    }
+    let keep = on;
+    if (pts) {
+      // 몸통·다리 관절에서 출발해 이어진 영역만
+      const seeds = [11, 12, 23, 24, 25, 26, 27, 28].filter((j) => pts[j * 3 + 2] > 0.5 && pts[j * 3] > 0 && pts[j * 3] < 1 && pts[j * 3 + 1] > 0 && pts[j * 3 + 1] < 1);
+      if (seeds.length < 4) return undefined;
+      keep = new Uint8Array(mw * mh);
+      const stack: number[] = [];
+      let hit = 0;
+      for (const j of seeds) {
+        const x = Math.min(mw - 1, Math.floor(pts[j * 3] * mw)), y = Math.min(mh - 1, Math.floor(pts[j * 3 + 1] * mh));
+        // 관절 바로 옆(작은 반경) 안에 사람 픽셀이 있으면 거기서 시작
+        let found = -1;
+        for (let r = 0; r <= 3 && found < 0; r++) for (let dy = -r; dy <= r && found < 0; dy++) for (let dx = -r; dx <= r; dx++) {
+          const xx = x + dx, yy = y + dy;
+          if (xx >= 0 && yy >= 0 && xx < mw && yy < mh && on[yy * mw + xx]) { found = yy * mw + xx; break; }
+        }
+        if (found >= 0) { hit++; if (!keep[found]) { keep[found] = 1; stack.push(found); } }
+      }
+      if (hit < seeds.length * 0.75) return undefined;
+      // 무릎 아래는 다리(무릎·발목·발) 폭 안쪽만 → 발밑 매트·바닥 조각 제거
+      const legs = [25, 26, 27, 28, 29, 30, 31, 32].filter((j) => pts[j * 3 + 2] > 0.3);
+      if (legs.length >= 4) {
+        const kneeY = Math.min(pts[25 * 3 + 1], pts[26 * 3 + 1]);
+        const xs = legs.map((j) => pts[j * 3]);
+        const footY = Math.max(...[29, 30, 31, 32].map((j) => pts[j * 3 + 1]));
+        const x0 = (Math.min(...xs) - 0.05) * mw, x1 = (Math.max(...xs) + 0.05) * mw;
+        for (let y = Math.floor(kneeY * mh); y < mh; y++) for (let x = 0; x < mw; x++) {
+          if (x < x0 || x > x1 || y > (footY + 0.025) * mh) on[y * mw + x] = 0;
+        }
+      }
+      while (stack.length) {
+        const i = stack.pop()!, x = i % mw, y = (i - x) / mw;
+        const nb = [x > 0 ? i - 1 : -1, x < mw - 1 ? i + 1 : -1, y > 0 ? i - mw : -1, y < mh - 1 ? i + mw : -1];
+        for (const n of nb) if (n >= 0 && on[n] && !keep[n]) { keep[n] = 1; stack.push(n); }
+      }
+    }
     const c = document.createElement('canvas');
-    c.width = m.width; c.height = m.height;
+    c.width = mw; c.height = mh;
     const ctx = c.getContext('2d')!;
-    const img = ctx.createImageData(m.width, m.height);
-    for (let i = 0; i < d.length; i++) {
-      const v = d[i] > 0.5 ? 255 : 0; // Brush 마스크: 흰색 = 사용, 검정 = 무시
+    const img = ctx.createImageData(mw, mh);
+    for (let i = 0; i < keep.length; i++) {
+      const v = keep[i] ? 255 : 0;
       img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = v;
       img.data[i * 4 + 3] = 255;
     }
     ctx.putImageData(img, 0, 0);
-    res.close?.();
-    // 원본 프레임 크기로 맞춰 저장
     const out = document.createElement('canvas');
     out.width = canvas.width; out.height = canvas.height;
     out.getContext('2d')!.drawImage(c, 0, 0, out.width, out.height);
@@ -94,13 +144,16 @@ export async function processBodyScan(frames: BodyFrame[], heightCm: number, onP
     const f = frames[k], w = f.canvas.width;
     const a = rec.A[k], t = rec.t[k];
     // 관측 단위(가로폭) → 픽셀
+    const mask = await maskOf(f.canvas, f.pts);
+    if (!mask) continue; // 사람을 제대로 못 잘라낸 장면은 학습에서 뺌 (배경·다른 사람이 섞이면 3D 가 지저분해짐)
     out.push({
       image: f.canvas.toDataURL('image/jpeg', 0.9),
-      mask: await maskOf(f.canvas),
+      mask,
       w, h: f.canvas.height,
       A: Array.from(a, (v) => v * w), t: [t[0] * w, t[1] * w], yaw: f.yaw,
     });
   }
+  if (out.length < 8) throw new Error(`사람을 깨끗하게 잘라낼 수 있는 장면이 ${out.length}개뿐이에요 (8개 이상 필요). 배경에 다른 사람이 없고, 몸이 화면에 다 나오게 다시 찍어 주세요.`);
   return { frames: out, X, metersPerUnit, floorY: heelY, center: [cx, cz], neckY, topY, radius, createdAt: Date.now() };
 }
 

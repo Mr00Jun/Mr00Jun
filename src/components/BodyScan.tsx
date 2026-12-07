@@ -18,6 +18,8 @@ interface Props {
 const STEP = 15; // 15° 마다 한 장 → 한 바퀴 24장
 const BINS = Array.from({ length: 360 / STEP }, (_, i) => i * STEP);
 const TOL = 5;
+/** 찍어 둔 영상은 프레임이 많으니 7.5° 마다 (48장) → 3D 가 더 선명 */
+const FILE_BINS = Array.from({ length: 48 }, (_, i) => i * 7.5);
 const NEED = 20; // 24칸 중 이만큼 모이면 자동 완료
 
 /**
@@ -128,9 +130,10 @@ export default function BodyScan({ onDone, onClose, file }: Props) {
               setOk(true);
               const yaw = bodyYaw(w, prevYaw, vis(0));
               prevYaw = yaw;
-              const bin = BINS.reduce((b, c) => (Math.abs((((c - yaw) % 360) + 540) % 360 - 180) < Math.abs((((b - yaw) % 360) + 540) % 360 - 180) ? c : b), 0);
+              const bins = fileMode.current ? FILE_BINS : BINS, tol = fileMode.current ? 3.75 : TOL;
+              const bin = bins.reduce((b, c) => (Math.abs((((c - yaw) % 360) + 540) % 360 - 180) < Math.abs((((b - yaw) % 360) + 540) % 360 - 180) ? c : b), 0);
               const dist = Math.abs((((bin - yaw) % 360) + 540) % 360 - 180);
-              if (dist <= TOL) {
+              if (dist <= tol) {
                 const prev = best.current.get(bin);
                 if (!prev || -dist > prev.score) {
                   const s = Math.min(1, 1280 / Math.max(work.width, work.height));
@@ -145,8 +148,9 @@ export default function BodyScan({ onDone, onClose, file }: Props) {
                 }
               }
               const n = best.current.size;
-              setMsg(n >= NEED ? '완료!' : `천천히 계속 돌아 주세요 (${Math.round(yaw)}°) — 팔은 살짝 벌린 채 가만히`);
-              if (n >= NEED) finish();
+              if (fileMode.current) setMsg(`${n}개 각도 모음 (${Math.round(yaw)}°)`);
+              else setMsg(n >= NEED ? '완료!' : `천천히 계속 돌아 주세요 (${Math.round(yaw)}°) — 팔은 살짝 벌린 채 가만히`);
+              if (!fileMode.current && n >= NEED) finish();
             }
           }
         }
@@ -202,10 +206,10 @@ export default function BodyScan({ onDone, onClose, file }: Props) {
         <svg viewBox="0 0 100 100" aria-label={`${filled.size}/${BINS.length}`}>
           {BINS.map((b, i) => (
             <circle key={b} cx="50" cy="50" r={R} fill="none" strokeWidth="7"
-              className={filled.has(b) ? 'on' : ''}
+              className={[...filled].some((x) => Math.abs((((x - b) % 360) + 540) % 360 - 180) < 7.6) ? 'on' : ''}
               strokeDasharray={`${seg - 1.5} ${C - seg + 1.5}`} strokeDashoffset={-i * seg + C / 4} />
           ))}
-          <text x="50" y="55" textAnchor="middle">{filled.size}/{BINS.length}</text>
+          <text x="50" y="55" textAnchor="middle">{filled.size}/{fileUrl ? FILE_BINS.length : BINS.length}</text>
         </svg>
         <p className={`guide-msg ${ok ? 'ok' : ''}`}>{started ? (fileUrl && !msg.startsWith('완료') ? `영상 읽는 중 · ${msg}` : msg) : '준비되면 시작하거나 영상을 올려 주세요'}</p>
       </div>
