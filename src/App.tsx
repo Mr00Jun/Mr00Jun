@@ -545,13 +545,13 @@ export default function App() {
                 ))}
               </div>
               <div className="stage-top">
-                {!splatHead && faceDone && !training && (
+                {!splatHead && !realAvatar && faceDone && !training && (
                   <button className="chip-status toggle" onClick={() => makeReal()}>
                     {photos.face.front && <img className="chip-face" src={photos.face.front} alt="" />}
                     얼굴 3D 아직 없음 · 눌러서 만들기
                   </button>
                 )}
-                {splatHead && realVer < REAL_VER && faceDone && photos.scan && !training && (
+                {splatHead && !realAvatar && realVer < REAL_VER && faceDone && photos.scan && !training && (
                   <button className="chip-status toggle" onClick={() => trainFaceInApp()}>
                     {photos.face.front && <img className="chip-face" src={photos.face.front} alt="" />}
                     ✨ 얼굴 3D 선명하게 다시 만들기
@@ -565,7 +565,7 @@ export default function App() {
                 {training && !training.done && !training.error && <span className="chip-status">내 얼굴 3D 만드는 중 · 점점 선명해져요</span>}
                 {(splatHead || bodySplat || realAvatar) && (
                   <button className={`chip-status toggle ${showSplat ? 'on' : ''}`} onClick={() => setShowSplat(!showSplat)}>
-                    {showSplat ? '실사' : '기본'}
+                    {showSplat ? (realAvatar ? '360° 실사' : '실사') : '기본'}
                   </button>
                 )}
               </div>
