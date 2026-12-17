@@ -303,3 +303,5 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
 .vpick img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 10px; background: #222; }
 .vpick:first-child img { outline: 2px solid var(--accent, #c9a2ff); }
 .row-btns.tight { gap: 6px; flex-wrap: nowrap; }
+
+.onb-file { margin-top: 18px; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; }

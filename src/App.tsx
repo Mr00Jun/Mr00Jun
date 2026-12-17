@@ -12,6 +12,7 @@ import {
 import { cropBodyPly, cropSplatPly } from './lib/splatImport';
 import type { TryOnConfig } from './lib/tryon';
 import { wearKind } from './lib/garmentWear';
+import { exportAvatarFile, importAvatarFile } from './lib/avatarFile';
 import { inAppTrainingProblem, loadBrush, trainInApp, type TrainProgress } from './lib/brushTrainer';
 import BodyScan, { type BodyFrame } from './components/BodyScan';
 import { bodyCropMeta, buildBodyDataset, processBodyScan, type BodyScanData } from './lib/bodyScan';
@@ -447,6 +448,39 @@ export default function App() {
 
   if (!loaded) return <div className="splash">FitMe</div>;
 
+  // ---------- 내 아바타 파일 (다른 기기/PC에서 만든 결과 옮기기) ----------
+  const onAvatarFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    setProcessing('아바타 파일 적용 중…');
+    try {
+      await importAvatarFile(f);
+      setProcessing('✓ 적용했어요. 다시 여는 중…');
+      setTimeout(() => location.reload(), 600);
+    } catch (err) {
+      setProcessing(null);
+      window.alert((err as Error).message);
+    }
+  };
+  const avatarFileBtn = (
+    <label className="ghost file-btn">
+      📥 아바타 파일 불러오기
+      <input type="file" accept=".zip,application/zip,application/x-zip-compressed" hidden onChange={onAvatarFile} />
+    </label>
+  );
+  const saveAvatarFile = async () => {
+    setProcessing('아바타 파일 만드는 중…');
+    try {
+      const blob = await exportAvatarFile();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'fitme-avatar.zip';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    } finally { setProcessing(null); }
+  };
+
   // ---------- 온보딩: 기본 정보만 ----------
   if (!onboarded) {
     return (
@@ -459,6 +493,11 @@ export default function App() {
         <ProfileForm value={profile} onChange={setProfile} />
         <div className="onb-nav">
           <button className="primary" onClick={() => setOnboarded(true)}>시작하기</button>
+        </div>
+        <div className="onb-file">
+          <p className="muted small">받은 아바타 파일(fitme-avatar.zip)이 있으면 바로 불러올 수 있어요.</p>
+          {avatarFileBtn}
+          {processing && <p className="muted small">{processing}</p>}
         </div>
       </div>
     );
@@ -621,6 +660,15 @@ export default function App() {
           <div className="me-page">
             <h2>신체 정보</h2>
             <ProfileForm value={profile} onChange={setProfile} headEstimateCm={metrics ? metrics.headCircEstMm / 10 : undefined} />
+
+            <h2>내 아바타 파일</h2>
+            <div className="more more-body server-box">
+              <p className="muted small">얼굴·전신 스캔과 실사 3D를 한 파일로 저장하거나, 받은 파일(fitme-avatar.zip)을 불러와 그대로 적용해요. 파일은 이 휴대폰에서만 열려요.</p>
+              <div className="row-btns">
+                {avatarFileBtn}
+                <button className="ghost" onClick={saveAvatarFile}>📤 내 아바타 파일로 저장</button>
+              </div>
+            </div>
 
             <h2 id="tryon-settings">입어보기 설정</h2>
             <div className="more more-body server-box">
