@@ -123,18 +123,20 @@ export function fillBackOfHead(buf: ArrayBuffer, chinY: number): ArrayBuffer {
   const fhh = chinY - crown; // 정수리~턱
   if (!(fhh > 0)) return buf;
   const cx = (x0 + x1) / 2, rx = (x1 - x0) / 2;
-  const ry = fhh * 0.4, cy = crown + ry * 1.02;
+  const ry = fhh * 0.47, cy = crown + ry * 1.0; // 뒤통수는 턱 높이 가까이까지 덮음
   const rz = rx * 1.12, cz = zf + rx * 1.12; // 코끝~뒤통수 ≈ 머리 폭 × 1.12
   // 머리카락 색: 위쪽(정수리~이마 위) 점들의 색 중앙값
   const hairDc = [0, 1, 2].map((c) => {
     const v: number[] = [];
     for (let j = 0; j < idx.length; j++) if (Y[j] < crown + fhh * 0.18) v.push(f(idx[j], `f_dc_${c}`));
-    return v.length ? pct(v, 0.15) : -1.6;
+    return v.length ? pct(v, 0.25) : -1.6;
   });
+  // 영상에 안 찍힌 뒤쪽(귀 뒤~뒤통수)에 남은 점은 얼룩이 되므로 버리고 머리카락 껍질로 채움
+  const backZ = cz + rz * 0.35;
   // 이미 점이 있는 곳은 건너뜀 (격자)
   const cell = rx / 10, key = (x: number, y: number, z: number) => `${Math.floor(x / cell)},${Math.floor(y / cell)},${Math.floor(z / cell)}`;
   const occ = new Set<string>();
-  for (let j = 0; j < X.length; j++) occ.add(key(X[j], Y[j], Z[j]));
+  for (let j = 0; j < X.length; j++) if (Z[j] <= backZ) occ.add(key(X[j], Y[j], Z[j]));
   const near = (x: number, y: number, z: number) => {
     const a = Math.floor(x / cell), b = Math.floor(y / cell), c = Math.floor(z / cell);
     for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) if (occ.has(`${a + i},${b + j},${c + k}`)) return true;
@@ -153,7 +155,7 @@ export function fillBackOfHead(buf: ArrayBuffer, chinY: number): ArrayBuffer {
       if (z < cz - rz * 0.15) continue; // 얼굴 쪽(앞)은 영상이 담당
       if (y > cy + ry * 0.75 && z < cz + rz * 0.3) continue; // 귀 아래 옆쪽은 비워 둠 (목과 겹치지 않게)
       if (near(x, y, z)) continue;
-      const shade = 0.94 + rnd() * 0.12;
+      const shade = 0.85 + rnd() * 0.3; // 머리카락 결처럼 조금씩 다른 밝기
       added.push([x, y, z, ...hairDc.map((d) => d * (d < 0 ? 2 - shade : shade))]);
     }
   }
@@ -162,6 +164,7 @@ export function fillBackOfHead(buf: ArrayBuffer, chinY: number): ArrayBuffer {
   for (let i = 0; i < count; i++) {
     const x = f(i, 'x'), y = f(i, 'y'), z = f(i, 'z');
     const e = ((x - cx) / (rx * 1.15)) ** 2 + ((y - cy) / (ry * 1.6)) ** 2 + ((z - cz) / (rz * 1.25)) ** 2;
+    if (z > backZ) continue;
     if (e <= 1 || y > cy + ry) keepOld.push(i); // 턱·목 아래쪽은 이미 잘라 둔 상태 그대로
   }
   const sc = Math.log(spacing * 0.95), flat = Math.log(spacing * 0.3);
