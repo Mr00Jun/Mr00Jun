@@ -6,7 +6,7 @@
 import { strToU8, strFromU8, unzipSync, zipSync } from 'fflate';
 import { dbGet, dbSet } from './db';
 
-const KEYS = ['profile', 'photos', 'style', 'bodyScan', 'splatHead', 'bodySplat', 'realVer', 'myPhoto'] as const;
+const KEYS = ['profile', 'photos', 'style', 'bodyScan', 'splatHead', 'bodySplat', 'realVer', 'myPhoto', 'realAvatar'] as const;
 const MAGIC = 'fitme-avatar';
 
 type Bin = { __bin: number; t: string };

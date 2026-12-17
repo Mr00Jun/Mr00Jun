@@ -31,7 +31,11 @@ interface Props {
   bodyScan?: BodyScanData | null;
   /** 입은 옷 (옷장에서 고른 것) */
   wearing?: ClothItem[];
+  /** 360° 실사 아바타 (영상 전체로 만든 실제 모습, 미터·y 위·발밑 원점·정면 +z). 있으면 마네킹 대신 그대로 표시 */
+  realAvatar?: RealAvatar | null;
 }
+
+export interface RealAvatar { ply: ArrayBuffer; heightM: number; headY: number; createdAt: number }
 
 export type AvatarView = 'front' | 'side' | 'back' | 'face';
 
@@ -64,7 +68,7 @@ function flyTo(ctx: Ctx, view: AvatarView) {
 }
 
 /** three.js 씬: 아바타를 마우스/터치로 돌려볼 수 있음 */
-export default function Avatar3D({ profile, photos, style, autoRotate, viewRef, splatHead, bodySplat, bodyScan, wearing }: Props) {
+export default function Avatar3D({ profile, photos, style, autoRotate, viewRef, splatHead, bodySplat, bodyScan, wearing, realAvatar }: Props) {
   const mountRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<Ctx | null>(null);
   const [avatarVersion, setAvatarVersion] = useState(0);
@@ -428,6 +432,33 @@ export default function Avatar3D({ profile, photos, style, autoRotate, viewRef, 
       a.group.visible = true;
     };
   }, [bodySplat, bodyScan, splatHead, photos.frontLandmarks, avatarVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ---- 360° 실사 아바타: 앞·옆·뒤를 모두 찍은 영상으로 만든 실제 모습을 그대로 표시 ----
+  useEffect(() => {
+    const ctx = sceneRef.current;
+    const a = ctx?.avatar;
+    if (!ctx || !a || !realAvatar) return;
+    let cancelled = false;
+    const group = new THREE.Group();
+    (async () => {
+      const { SparkRenderer, SplatMesh, SplatFileType } = await import('@sparkjsdev/spark');
+      if (!ctx.spark) { ctx.spark = new SparkRenderer({ renderer: ctx.renderer }); ctx.scene.add(ctx.spark); }
+      const m = new SplatMesh({ fileBytes: realAvatar.ply.slice(0), fileType: SplatFileType.PLY });
+      await m.initialized;
+      if (cancelled) { m.dispose?.(); return; }
+      group.add(m);
+      ctx.scene.add(group);
+      a.group.visible = false;
+      ctx.headY = realAvatar.headY;
+      ctx.H = realAvatar.heightM || ctx.H;
+    })().catch((e) => console.warn('실사 아바타 표시 실패', e));
+    return () => {
+      cancelled = true;
+      ctx.scene.remove(group);
+      group.traverse((o) => (o as unknown as { dispose?: () => void }).dispose?.());
+      a.group.visible = true;
+    };
+  }, [realAvatar, avatarVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return <div ref={mountRef} className="avatar-canvas" />;
 }

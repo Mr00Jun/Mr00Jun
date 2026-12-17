@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import Avatar3D, { type AvatarView } from './components/Avatar3D';
+import Avatar3D, { type AvatarView, type RealAvatar } from './components/Avatar3D';
 import Closet from './components/Closet';
 import PhotoSlots, { BODY_SLOTS, FACE_SLOTS } from './components/PhotoSlots';
 import ProfileForm from './components/ProfileForm';
@@ -62,6 +62,8 @@ export default function App() {
   const [bodyFile, setBodyFile] = useState<File | null>(null);
   const bodyFileRef = useRef<HTMLInputElement>(null);
   const [bodySplat, setBodySplat] = useState<ArrayBuffer | null>(null);
+  /** 360° 실사 아바타 (영상 전체 → 카메라 위치 계산 → 3D) */
+  const [realAvatar, setRealAvatar] = useState<RealAvatar | null>(null);
   /** 얼굴 3D를 만든 방식 (2 = 투명 배경 학습 — 예전 결과는 얼굴 주변이 빛나 보임) */
   const [realVer, setRealVer] = useState(REAL_VER);
   const [bodyMsg, setBodyMsg] = useState<string | null>(null);
@@ -103,7 +105,8 @@ export default function App() {
         dbGet<ClothItem[]>('closet'), dbGet<boolean>('onboarded'),
         dbGet<ServerConfig>('server'), dbGet<SplatJobState>('splatJob'), dbGet<ArrayBuffer>('splatHead'),
       ]);
-      const [bs, bsp, rv] = await Promise.all([dbGet<BodyScanData>('bodyScan'), dbGet<ArrayBuffer>('bodySplat'), dbGet<number>('realVer')]);
+      const [bs, bsp, rv, ra] = await Promise.all([dbGet<BodyScanData>('bodyScan'), dbGet<ArrayBuffer>('bodySplat'), dbGet<number>('realVer'), dbGet<RealAvatar>('realAvatar')]);
+      if (ra?.ply) setRealAvatar(ra);
       setRealVer(rv ?? 1);
       if (bs) setBodyScan(bs);
       if (bsp) setBodySplat(bsp);
@@ -140,6 +143,7 @@ export default function App() {
   useEffect(() => { if (loaded) dbSet('splatHead', splatHead); }, [splatHead, loaded]);
   useEffect(() => { if (loaded) dbSet('bodyScan', bodyScan); }, [bodyScan, loaded]);
   useEffect(() => { if (loaded) dbSet('bodySplat', bodySplat); }, [bodySplat, loaded]);
+  useEffect(() => { if (loaded) dbSet('realAvatar', realAvatar); }, [realAvatar, loaded]);
   useEffect(() => { if (loaded) dbSet('looks', looks); }, [looks, loaded]);
   useEffect(() => { if (loaded) dbSet('wearing', wearing); }, [wearing, loaded]);
   useEffect(() => { if (loaded) dbSet('myPhoto', myPhoto); }, [myPhoto, loaded]);
@@ -506,7 +510,7 @@ export default function App() {
   // ---------- 메인 ----------
   const faceDone = !!(photos.scan || photos.frontLandmarks);
   const bodyDone = !!bodyScan;
-  const realDone = !!splatHead && (!bodyScan || !!bodySplat);
+  const realDone = !!realAvatar || (!!splatHead && (!bodyScan || !!bodySplat));
   const stepsDone = [faceDone, bodyDone, realDone].filter(Boolean).length;
   const gpuRow = gpuOnline ? (
     <p className="gpu-row ok">⚡ 무료 GPU 연결됨 · 실사가 고품질로 빠르게 만들어져요</p>
@@ -532,8 +536,8 @@ export default function App() {
         {tab === 'avatar' && (
           <div className="avatar-page">
             <div className="stage">
-              <Avatar3D profile={profile} photos={photos} style={style} viewRef={viewRef} splatHead={showSplat ? splatHead : null}
-                bodySplat={showSplat ? bodySplat : null} bodyScan={bodyScan}
+              <Avatar3D profile={profile} photos={photos} style={style} viewRef={viewRef} splatHead={showSplat && !realAvatar ? splatHead : null}
+                bodySplat={showSplat && !realAvatar ? bodySplat : null} bodyScan={bodyScan} realAvatar={showSplat ? realAvatar : null}
                 wearing={wearing.map((id) => closet.find((c) => c.id === id)).filter((c): c is ClothItem => !!c)} />
               <div className="view-btns">
                 {([['front', '정면'], ['side', '옆'], ['back', '뒤'], ['face', '얼굴']] as const).map(([k, l]) => (
@@ -559,7 +563,7 @@ export default function App() {
                   </button>
                 ))}
                 {training && !training.done && !training.error && <span className="chip-status">내 얼굴 3D 만드는 중 · 점점 선명해져요</span>}
-                {(splatHead || bodySplat) && (
+                {(splatHead || bodySplat || realAvatar) && (
                   <button className={`chip-status toggle ${showSplat ? 'on' : ''}`} onClick={() => setShowSplat(!showSplat)}>
                     {showSplat ? '실사' : '기본'}
                   </button>
