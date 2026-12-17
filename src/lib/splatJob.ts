@@ -135,6 +135,22 @@ export async function buildDataset(scan: FaceScan, landmarks: number[], frontPho
     } catch (e) {
       console.warn('옷 지우기 실패 (그대로 진행)', e);
     }
+    // 얼굴과 이어진 영역만 남김 (화면 구석에 잡힌 다른 물체가 떠다니는 점이 되지 않게)
+    {
+      const sx0 = Math.round((tx - x0) * sc), sy0 = Math.round((ty - y0) * sc);
+      const seedOk = sx0 >= 0 && sy0 >= 0 && sx0 < W && sy0 < H && alpha[sy0 * W + sx0] > 0.5;
+      if (seedOk) {
+        const keep = new Uint8Array(W * H);
+        const stack = [sy0 * W + sx0];
+        keep[stack[0]] = 1;
+        while (stack.length) {
+          const i = stack.pop()!, x = i % W, y = (i / W) | 0;
+          const nb = [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, y > 0 ? i - W : -1, y < H - 1 ? i + W : -1];
+          for (const j of nb) if (j >= 0 && !keep[j] && alpha[j] > 0.15) { keep[j] = 1; stack.push(j); }
+        }
+        for (let i = 0; i < alpha.length; i++) if (!keep[i]) alpha[i] = 0;
+      }
+    }
     const name = `images/frame_${String(k).padStart(3, '0')}.png`;
     files[name] = rgbaPng(id, alpha, Math.round(Math.max(W, H) / 45));
 
