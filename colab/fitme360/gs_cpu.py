@@ -264,6 +264,23 @@ def render(P, cam, bg, need_bwd=False):
 KEYS = ['means', 'log_scales', 'quats', 'op_logit', 'sh0']
 
 
+def _regularize(P, args, frac):
+    """학습 한 단계 뒤 조금씩 당기기 (proximal): 바늘 모양 줄이기, 너무 큰 점 줄이기, 불투명도 0/1 로"""
+    ls = P['log_scales']
+    if args.aniso_max > 0:
+        n = len(ls)
+        imx, imn = ls.argmax(1), ls.argmin(1)
+        r = np.arange(n)
+        over = (ls[r, imx] - ls[r, imn]) > math.log(args.aniso_max)
+        ls[r[over], imx[over]] -= args.aniso_rate
+        ls[r[over], imn[over]] += 0.5 * args.aniso_rate
+    if args.scale_max > 0:
+        np.minimum(ls, math.log(args.scale_max), out=ls)
+    if args.op_sharpen > 0 and frac > 0.5:
+        x = P['op_logit']
+        x += args.op_sharpen * np.sign(x) * (np.abs(x) < 6)
+
+
 def save_ply(P, path):
     q = P['quats'] / np.linalg.norm(P['quats'], axis=1, keepdims=True)
     n = len(P['means'])
@@ -284,6 +301,17 @@ def main(argv=None, log=print):
     ap.add_argument('--grad_thr', type=float, default=0.0002)
     ap.add_argument('--init_ply', default='')
     ap.add_argument('--lr_scale', type=float, default=1.0)
+    # 깔끔하게 다듬기 (polish): 바늘 모양 점·반투명 안개·가장자리 배경색 번짐 줄이기
+    ap.add_argument('--aniso_max', type=float, default=0.0, help='점의 가로세로 비 상한 (0=끔)')
+    ap.add_argument('--aniso_rate', type=float, default=0.002)
+    ap.add_argument('--needle_split', type=float, default=0.0, help='이 비율보다 길쭉한 점은 길이 방향으로 둘로 나눔 (0=끔)')
+    ap.add_argument('--scale_max', type=float, default=0.0, help='점 크기 상한 (장면 단위, 0=끔)')
+    ap.add_argument('--op_sharpen', type=float, default=0.0, help='후반부 불투명도를 0/1 쪽으로 미는 세기 (0=끔)')
+    ap.add_argument('--prune_op', type=float, default=0.005)
+    ap.add_argument('--edge_ring', type=int, default=0, help='사람 경계 반투명 띠(px)에서는 색을 학습하지 않음 (배경색 번짐 방지)')
+    ap.add_argument('--max_n', type=int, default=0, help='점 개수 상한 (0=없음)')
+    ap.add_argument('--dens_start', type=int, default=300)
+    ap.add_argument('--sh_lr', type=float, default=0.0025)
     args = ap.parse_args(argv)
     rng = np.random.default_rng(args.seed)
     cams, pts, rgb = load_dataset(args.zip, args.max_side)
@@ -292,6 +320,12 @@ def main(argv=None, log=print):
     centers = np.array([c['pos'] for c in cams])
     extent = float(np.linalg.norm(centers - centers.mean(0), axis=1).max() * 1.1)
     log(f'{len(cams)} views, {len(pts)} points, extent {extent:.3f}, sizes {cams[0]["W"]}x{cams[0]["H"]}')
+    if args.edge_ring > 0:
+        from scipy import ndimage
+        for cl in ([cams] if cams_lo is cams else [cams, cams_lo]):
+            for c in cl:
+                soft = (c['a'] > 0.03) & (c['a'] < 0.97)
+                c['ring'] = ndimage.binary_dilation(soft, iterations=args.edge_ring)
     d, _ = cKDTree(pts).query(pts, k=4)
     dist = np.clip(d[:, 1:].mean(1), 1e-4, extent * 0.05)
     n = len(pts)
@@ -310,7 +344,7 @@ def main(argv=None, log=print):
                  op_logit=g(['opacity'])[:, 0].copy(), sh0=g(['f_dc_0', 'f_dc_1', 'f_dc_2']))
         n = nv
         log(f'init from {args.init_ply} {n}')
-    lrs = dict(means=1.6e-4 * extent * args.lr_scale, log_scales=0.005 * args.lr_scale, quats=0.001 * args.lr_scale, op_logit=0.025 * args.lr_scale, sh0=0.0025)
+    lrs = dict(means=1.6e-4 * extent * args.lr_scale, log_scales=0.005 * args.lr_scale, quats=0.001 * args.lr_scale, op_logit=0.025 * args.lr_scale, sh0=args.sh_lr)
     opt = {k: Adam(P[k].shape, lrs[k]) for k in KEYS}
     grad_acc = np.zeros(n, np.float32)
     vis_cnt = np.zeros(n, np.float32)
@@ -325,6 +359,8 @@ def main(argv=None, log=print):
         bg = rng.random(3).astype(np.float64)
         img, alpha, ctx = render(P, cam, bg)
         gt = cam['rgb'] * cam['a'][..., None] + bg[None, None, :].astype(np.float32) * (1 - cam['a'][..., None])
+        if 'ring' in cam:  # 경계 띠: 색은 지금 그림 그대로 (원래 사진의 배경색이 섞여 있어서), 알파만 맞춤
+            gt = np.where(cam['ring'][..., None], img.astype(np.float32), gt)
         L, (dimg, dal) = loss_grad(jnp.asarray(img), jnp.asarray(alpha), jnp.asarray(gt), jnp.asarray(cam['a']))
         dimg, dal = np.asarray(dimg, np.float64), np.asarray(dal, np.float64)
         npair = len(ctx['gid'])
@@ -346,21 +382,48 @@ def main(argv=None, log=print):
         for k, g in zip(KEYS, grads):
             g = np.nan_to_num(np.asarray(g, np.float32))
             P[k] = opt[k].step(P[k], g, it, lr_mean if k == 'means' else None).astype(np.float32)
+        _regularize(P, args, frac)
         # densify stats (NDC-scaled screen grad)
         vis = np.bincount(gid, minlength=N) > 0
         gn = np.sqrt(G_uv[:, 0] ** 2 + G_uv[:, 1] ** 2) * (0.5 * max(cam['W'], cam['H']))
         grad_acc[vis] += gn[vis]
         vis_cnt[vis] += 1
-        if it % 100 == 0 and 300 <= it <= dens_until:
+        if it % 100 == 0 and args.dens_start <= it <= dens_until:
             avg = grad_acc / np.maximum(vis_cnt, 1)
             sc = np.exp(P['log_scales']).max(1)
             big = sc > 0.01 * extent
             sel = avg > args.grad_thr
+            if args.max_n and N + sel.sum() > args.max_n:  # 점이 너무 많아지지 않게 변화가 큰 곳부터
+                room = max(0, args.max_n - N)
+                thr = np.sort(avg)[::-1][min(room, N - 1)] if room > 0 else np.inf
+                sel = avg > max(thr, args.grad_thr)
             clone = sel & ~big
             split = sel & big
             op = 1 / (1 + np.exp(-P['op_logit']))
-            keep = (op > 0.005) & (sc < 0.25 * extent) & ~split
+            keep = (op > args.prune_op) & (sc < 0.25 * extent) & ~split
             new = {k: [] for k in KEYS}
+            if args.needle_split > 0:  # 바늘 모양 점 → 길이 방향으로 둘로
+                ls = P['log_scales']
+                ratio = np.exp(ls.max(1) - ls.min(1))
+                ndl = keep & (ratio > args.needle_split) & ~clone
+                if args.max_n:
+                    ndl &= np.cumsum(ndl) <= max(0, args.max_n - N)
+                if ndl.any():
+                    idx = np.where(ndl)[0]
+                    q = P['quats'][idx] / np.linalg.norm(P['quats'][idx], axis=1, keepdims=True)
+                    Rm = np.asarray(quat_to_rot(jnp.asarray(q)))
+                    am = ls[idx].argmax(1)
+                    axis = Rm[np.arange(len(idx)), :, am]  # 가장 긴 축 방향
+                    smax = np.exp(ls[idx, am])
+                    for sgn in (-1.0, 1.0):
+                        lsn = ls[idx].copy()
+                        lsn[np.arange(len(idx)), am] -= math.log(2.0)
+                        new['means'].append(P['means'][idx] + sgn * 0.6 * smax[:, None] * axis)
+                        new['log_scales'].append(lsn)
+                        new['quats'].append(P['quats'][idx])
+                        new['op_logit'].append(P['op_logit'][idx])
+                        new['sh0'].append(P['sh0'][idx])
+                    keep = keep & ~ndl
             if clone.any():
                 for k in KEYS:
                     new[k].append(P[k][clone])
@@ -386,6 +449,15 @@ def main(argv=None, log=print):
             grad_acc = np.zeros(len(P['means']), np.float32)
             vis_cnt = np.zeros(len(P['means']), np.float32)
             log(f'  densify @{it}: clone {clone.sum()} split {split.sum()} -> {len(P["means"])}')
+        elif args.op_sharpen > 0 and it % 100 == 0 and it > dens_until:  # 다듬기 후반: 거의 투명한 점 정리
+            op = 1 / (1 + np.exp(-P['op_logit']))
+            keep = op > max(args.prune_op, 0.02)
+            if not keep.all():
+                for k in KEYS:
+                    P[k] = P[k][keep]
+                    opt[k].keep(keep)
+                grad_acc = grad_acc[keep]
+                vis_cnt = vis_cnt[keep]
         if it % 50 == 0 or it == 1:
             mse = float(np.mean((img - gt) ** 2))
             log(f'it {it} loss {float(L):.4f} psnr {-10 * math.log10(max(mse, 1e-10)):.2f} n {len(P["means"])} pairs {npair} {time.time() - t0:.0f}s')
