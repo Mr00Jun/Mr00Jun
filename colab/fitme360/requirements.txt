@@ -1,0 +1,5 @@
+# 360° 실사 아바타 파이프라인 (Colab 에 이미 있는 numpy·pillow·opencv·torch 는 그대로 씀)
+pycolmap==4.2.1
+mediapipe
+rembg
+scipy
