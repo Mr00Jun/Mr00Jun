@@ -788,6 +788,8 @@ export default function App() {
                       const r = cropSplatPly(await f.arrayBuffer(), datasetMeta(photos.frontLandmarks));
                       if (!r.kept) throw new Error('머리 영역에 해당하는 점이 없어요. 이 앱에서 내보낸 데이터로 학습한 파일인지 확인해 주세요.');
                       setSplatHead(r.bytes);
+                      setRealVer(REAL_VER);
+                      dbSet('realVer', REAL_VER);
                       setShowSplat(true);
                       setServerMsg(`✓ 실사 머리 적용 (${r.kept.toLocaleString()} / ${r.total.toLocaleString()} 점)`);
                       setTab('avatar');
