@@ -39,6 +39,8 @@ type Tab = 'avatar' | 'closet' | 'looks' | 'me';
 const SKIN_PRESETS = ['#f6d7c3', '#eac0a2', '#e0b293', '#c99470', '#a8734f', '#7a4e33', '#4f3222'];
 const UNDERWEAR_PRESETS = ['#f2f2f2', '#1d1d20', '#e8c9c0', '#9aa6b8', '#c9a7ff'];
 
+const REAL_VER = 2;
+
 export default function App() {
   const [loaded, setLoaded] = useState(false);
   const [onboarded, setOnboarded] = useState(false);
@@ -59,6 +61,8 @@ export default function App() {
   const [bodyFile, setBodyFile] = useState<File | null>(null);
   const bodyFileRef = useRef<HTMLInputElement>(null);
   const [bodySplat, setBodySplat] = useState<ArrayBuffer | null>(null);
+  /** 얼굴 3D를 만든 방식 (2 = 투명 배경 학습 — 예전 결과는 얼굴 주변이 빛나 보임) */
+  const [realVer, setRealVer] = useState(REAL_VER);
   const [bodyMsg, setBodyMsg] = useState<string | null>(null);
   const [looks, setLooks] = useState<Look[]>([]);
   /** 아바타에 입힌 옷 id (상의/원피스 1개 + 하의 1개) */
@@ -98,7 +102,8 @@ export default function App() {
         dbGet<ClothItem[]>('closet'), dbGet<boolean>('onboarded'),
         dbGet<ServerConfig>('server'), dbGet<SplatJobState>('splatJob'), dbGet<ArrayBuffer>('splatHead'),
       ]);
-      const [bs, bsp] = await Promise.all([dbGet<BodyScanData>('bodyScan'), dbGet<ArrayBuffer>('bodySplat')]);
+      const [bs, bsp, rv] = await Promise.all([dbGet<BodyScanData>('bodyScan'), dbGet<ArrayBuffer>('bodySplat'), dbGet<number>('realVer')]);
+      setRealVer(rv ?? 1);
       if (bs) setBodyScan(bs);
       if (bsp) setBodySplat(bsp);
       const [lk, mp, tc] = await Promise.all([dbGet<Look[]>('looks'), dbGet<string>('myPhoto'), dbGet<TryOnConfig>('tryCfg')]);
@@ -191,10 +196,12 @@ export default function App() {
   };
 
   const trainFaceInApp = (ph: Photos = photos) => ph.scan && ph.frontLandmarks && runInApp('내 얼굴 3D 만들기',
-    () => buildDataset(ph.scan!, ph.frontLandmarks!, ph.face.front!), 1500,
+    () => buildDataset(ph.scan!, ph.frontLandmarks!, ph.face.front!), 2500,
     (ply) => {
       const r = cropSplatPly(ply, datasetMeta(ph.frontLandmarks!));
       setSplatHead(r.bytes);
+      setRealVer(REAL_VER);
+      dbSet('realVer', REAL_VER);
       return `✓ 얼굴 실사 완료 (${r.kept.toLocaleString()}개 점)`;
     });
 
@@ -499,6 +506,12 @@ export default function App() {
                   <button className="chip-status toggle" onClick={() => makeReal()}>
                     {photos.face.front && <img className="chip-face" src={photos.face.front} alt="" />}
                     얼굴 3D 아직 없음 · 눌러서 만들기
+                  </button>
+                )}
+                {splatHead && realVer < REAL_VER && faceDone && photos.scan && !training && (
+                  <button className="chip-status toggle" onClick={() => trainFaceInApp()}>
+                    {photos.face.front && <img className="chip-face" src={photos.face.front} alt="" />}
+                    ✨ 얼굴 3D 선명하게 다시 만들기
                   </button>
                 )}
                 {wearing.map((id) => closet.find((c) => c.id === id)).filter(Boolean).map((c) => (

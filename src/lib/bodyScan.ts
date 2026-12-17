@@ -6,6 +6,8 @@
  * 실제 크기: 코~발뒤꿈치 높이 ≈ 키의 90% 로 맞춤 (키는 사용자가 입력한 값)
  */
 import { strToU8, zipSync } from 'fflate';
+import { loadImage } from './image';
+import { rgbaPng } from './rgbaPng';
 import type { BodyFrame } from '../components/BodyScan';
 import { getPoseLandmarker, RIGID_JOINTS } from './pose';
 import { reconstruct } from './reconstruct';
@@ -166,8 +168,28 @@ export async function buildBodyDataset(b: BodyScanData): Promise<Uint8Array> {
   for (let k = 0; k < b.frames.length; k++) {
     const f = b.frames[k];
     const name = `frame_${String(k).padStart(3, '0')}`;
-    files[`images/${name}.jpg`] = await toBytes(f.image);
-    if (f.mask) files[`masks/${name}.png`] = await toBytes(f.mask);
+    // 사람 바깥은 투명하게 (학습기가 배경을 몸 주변의 빛나는 점으로 배우지 않게). 마스크도 따로 넣어 둠 (GPU 서버용)
+    let file = `images/${name}.jpg`;
+    if (f.mask) {
+      files[`masks/${name}.png`] = await toBytes(f.mask);
+      try {
+        const [im, mk] = await Promise.all([loadImage(f.image), loadImage(f.mask)]);
+        const c = document.createElement('canvas');
+        c.width = f.w; c.height = f.h;
+        const ctx = c.getContext('2d', { willReadFrequently: true })!;
+        ctx.drawImage(mk, 0, 0, f.w, f.h);
+        const md = ctx.getImageData(0, 0, f.w, f.h).data;
+        ctx.drawImage(im, 0, 0, f.w, f.h);
+        const id = ctx.getImageData(0, 0, f.w, f.h);
+        const alpha = new Float32Array(f.w * f.h);
+        for (let i = 0; i < alpha.length; i++) alpha[i] = md[i * 4] / 255;
+        file = `images/${name}.png`;
+        files[file] = rgbaPng(id, alpha, Math.round(Math.max(f.w, f.h) / 60));
+      } catch (e) {
+        console.warn('투명 배경 만들기 실패 (원본 사진 사용)', e);
+      }
+    }
+    if (file.endsWith('.jpg')) files[file] = await toBytes(f.image);
     const A = f.A, s = (Math.hypot(A[0], A[1], A[2]) + Math.hypot(A[3], A[4], A[5])) / 2;
     const q1 = norm([A[0], A[1], A[2]]), q2 = norm([A[3], A[4], A[5]]), q3 = norm(cross(q1, q2));
     // 원점을 발 아래 몸 중심으로
@@ -179,7 +201,7 @@ export async function buildBodyDataset(b: BodyScanData): Promise<Uint8Array> {
     const R = [q1, q2, q3];
     const C = [0, 1, 2].map((j) => -(R[0][j] * T[0] + R[1][j] * T[1] + R[2][j] * T[2]));
     frames.push({
-      file_path: `images/${name}.jpg`,
+      file_path: file,
       fl_x: fpx, fl_y: fpx, cx, cy, w: f.w, h: f.h,
       transform_matrix: [
         [R[0][0], -R[1][0], -R[2][0], C[0]],

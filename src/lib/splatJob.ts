@@ -8,6 +8,7 @@
  * 서버에서 학습 중 카메라 자세를 한 번 더 미세 조정한다.
  */
 import { zipSync, strToU8 } from 'fflate';
+import { rgbaPng } from './rgbaPng';
 import { loadImage } from './image';
 import { getSegmenter } from './garment';
 import type { FaceScan } from './types';
@@ -29,7 +30,7 @@ export interface SplatJobState {
 }
 
 const HFOV_DEG = 62; // 휴대폰 전면 카메라 가로 화각 가정 (기기마다 55~75°, 학습 중 보정됨)
-const OUT = 960; // 학습 이미지 한 변 (앱 안 학습의 최대 해상도와 같게)
+const OUT = 960; // 학습 이미지 한 변 최대
 /** 머리 중심(정면 크롭 좌표): 얼굴 면보다 약간 뒤 */
 const HEAD_C: [number, number, number] = [0.5, 0.5, 0.12];
 
@@ -91,70 +92,59 @@ export async function buildDataset(scan: FaceScan, landmarks: number[], frontPho
     const tx = (fpx * T[0]) / T[2] + cx, ty = (fpx * T[1]) / T[2] + cy;
     const s = fpx / T[2];
 
-    // 배경을 흰색으로 + 머리 주변 정사각형 크롭
+    // 머리 주변 크롭 — 사진 밖으로는 나가지 않게 (사진 밖을 흰색으로 채우면 그 흰색까지 얼굴로 학습돼 빛나 보임)
     const img = await toCanvas(f.image);
     const size = s * 1.05; // 크롭 1단위(얼굴 길이의 약 2배) 정도
-    const x0 = tx - size / 2, y0 = ty - size / 2;
+    const sc = Math.min(1, OUT / size); // 원본보다 키우지는 않음
+    const x0 = Math.max(0, tx - size / 2), y0 = Math.max(0, ty - size / 2);
+    const x1 = Math.min(f.w, tx + size / 2), y1 = Math.min(f.h, ty + size / 2);
+    const W = Math.max(8, Math.round((x1 - x0) * sc)), H = Math.max(8, Math.round((y1 - y0) * sc));
     const c = document.createElement('canvas');
-    c.width = c.height = OUT;
-    const ctx = c.getContext('2d')!;
-    ctx.fillStyle = '#fff';
-    ctx.fillRect(0, 0, OUT, OUT);
+    c.width = W; c.height = H;
+    const ctx = c.getContext('2d', { willReadFrequently: true })!;
+    ctx.drawImage(img, x0, y0, x1 - x0, y1 - y0, 0, 0, W, H);
+    const id = ctx.getImageData(0, 0, W, H);
+    // 투명도 = 사람(머리카락·얼굴·목) — 배경과 옷은 투명. 학습기에 '여긴 빈 공간'이라고 알려 줌
+    const alpha = new Float32Array(W * H).fill(1);
     if (f.mask) {
-      // 마스크 영역만 남기기
-      const tmp = document.createElement('canvas');
-      tmp.width = tmp.height = OUT;
-      const tctx = tmp.getContext('2d')!;
-      tctx.drawImage(img, x0, y0, size, size, 0, 0, OUT, OUT);
       const m = await toCanvas(f.mask);
       const mc = document.createElement('canvas');
-      mc.width = mc.height = OUT;
+      mc.width = W; mc.height = H;
       const mctx = mc.getContext('2d', { willReadFrequently: true })!;
-      mctx.drawImage(m, (x0 / f.w) * m.width, (y0 / f.h) * m.height, (size / f.w) * m.width, (size / f.h) * m.height, 0, 0, OUT, OUT);
-      const md = mctx.getImageData(0, 0, OUT, OUT);
-      const td = tctx.getImageData(0, 0, OUT, OUT);
-      for (let i = 0; i < td.data.length; i += 4) {
-        const a = md.data[i] / 255;
-        for (let ch = 0; ch < 3; ch++) td.data[i + ch] = td.data[i + ch] * a + 255 * (1 - a);
-        td.data[i + 3] = 255; // 사진 밖(크롭이 화면을 넘은 곳)도 검정이 아닌 흰색으로 — 학습에서는 crop_valid 로 제외
+      mctx.drawImage(m, (x0 / f.w) * m.width, (y0 / f.h) * m.height, ((x1 - x0) / f.w) * m.width, ((y1 - y0) / f.h) * m.height, 0, 0, W, H);
+      const md = mctx.getImageData(0, 0, W, H).data;
+      for (let i = 0; i < alpha.length; i++) {
+        const v = Math.min(1, Math.max(0, (md[i * 4] / 255 - 0.25) / 0.5)); // 경계만 부드럽게
+        alpha[i] = v * v * (3 - 2 * v);
       }
-      ctx.putImageData(td, 0, 0);
-    } else {
-      ctx.drawImage(img, x0, y0, size, size, 0, 0, OUT, OUT);
     }
-    // 옷(스웨터 등)은 지움 → 실사 머리에 옷 조각이 붙지 않게. 머리카락·얼굴·목 피부만 남김
+    // 옷(스웨터 등)은 투명 → 실사 머리에 옷 조각이 붙지 않게
     try {
       const seg = await getSegmenter();
       const res = seg.segment(c);
       const cm = res.categoryMask;
       if (cm) {
         const cat = cm.getAsUint8Array();
-        const sx = cm.width / OUT, sy = cm.height / OUT;
-        const id = ctx.getImageData(0, 0, OUT, OUT);
-        for (let y = 0; y < OUT; y++) for (let x = 0; x < OUT; x++) {
+        const sx = cm.width / W, sy = cm.height / H;
+        for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
           const k = cat[Math.floor(y * sy) * cm.width + Math.floor(x * sx)];
-          if (k === 4 || k === 5) { const i = (y * OUT + x) * 4; id.data[i] = id.data[i + 1] = id.data[i + 2] = 255; }
+          if (k === 4 || k === 5) alpha[y * W + x] = 0;
         }
-        ctx.putImageData(id, 0, 0);
       }
       res.close?.();
     } catch (e) {
       console.warn('옷 지우기 실패 (그대로 진행)', e);
     }
-    const blob: Blob = await new Promise((r) => c.toBlob((b) => r(b!), 'image/jpeg', 0.93));
-    const name = `images/frame_${String(k).padStart(3, '0')}.jpg`;
-    files[name] = new Uint8Array(await blob.arrayBuffer());
+    const name = `images/frame_${String(k).padStart(3, '0')}.png`;
+    files[name] = rgbaPng(id, alpha, Math.round(Math.max(W, H) / 45));
 
     // OpenCV world→cam [R|T] → OpenGL cam→world
     const C = [0, 1, 2].map((j) => -(Rw[0][j] * T[0] + Rw[1][j] * T[1] + Rw[2][j] * T[2])); // -Rᵀ T
-    const sc = OUT / size;
     frames.push({
       file_path: name,
       fl_x: fpx * sc, fl_y: fpx * sc,
       cx: (cx - x0) * sc, cy: (cy - y0) * sc,
-      w: OUT, h: OUT,
-      // 원본 사진이 실제로 있는 영역 (얼굴이 화면에 꽉 차면 크롭이 사진 밖으로 나감 → 그 부분은 학습에서 제외)
-      crop_valid: [Math.max(0, -x0 * sc), Math.max(0, -y0 * sc), Math.min(OUT, (f.w - x0) * sc), Math.min(OUT, (f.h - y0) * sc)],
+      w: W, h: H,
       // 열 = 카메라 x, -y, -z 축(월드 기준), 마지막 열 = 카메라 위치
       transform_matrix: [
         [Rw[0][0], -Rw[1][0], -Rw[2][0], C[0]],

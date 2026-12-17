@@ -27,10 +27,13 @@ def _load_dataset(root: Path, device, max_side: int = 1280):
     imgs, Ks, c2ws, valid, weights, syn = [], [], [], [], [], []
     for fr in tj["frames"]:
         p = root / fr["file_path"]
-        im = Image.open(p).convert("RGB")
+        im0 = Image.open(p)
+        im = im0.convert("RGB")
         W0, H0 = im.size
         mp = root / "masks" / (Path(fr["file_path"]).stem + ".png")
         mask = Image.open(mp).convert("L").resize((W0, H0)) if mp.exists() else None
+        if mask is None and im0.mode == "RGBA":  # 투명 배경 사진: 알파 = 사람
+            mask = im0.getchannel("A")
         s = min(1.0, max_side / max(W0, H0))
         W, H = max(1, round(W0 * s)), max(1, round(H0 * s))
         if s < 1:

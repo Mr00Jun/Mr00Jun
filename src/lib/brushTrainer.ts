@@ -89,6 +89,10 @@ export async function trainInApp(
     // Brush 설정 이름은 kebab-case
     'total-train-iters': opts.iters,
     'max-resolution': opts.maxRes ?? 960, // 휴대폰 메모리를 고려해 학습 해상도 제한
+    // 사진의 투명한 곳 = 빈 공간 (기본값은 배경까지 배워서 얼굴·몸 주변이 빛나 보였음)
+    'alpha-mode': 'transparent',
+    // 보는 각도에 따른 색 변화는 약하게 (앞쪽 ±60° 영상뿐이라 높으면 번들거림·얼룩이 생김)
+    'sh-degree': 1,
   }));
   try {
     const STEP_KIND = mod.BrushMessageKind.TrainStep;
