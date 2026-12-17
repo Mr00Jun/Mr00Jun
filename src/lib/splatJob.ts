@@ -236,6 +236,8 @@ function api(cfg: ServerConfig, path: string, init: RequestInit = {}) {
 
 /** 무료 GPU(구글 Colab) 노트북 — 열고 '모두 실행'하면 앱과 자동 연결 */
 export const COLAB_URL = 'https://colab.research.google.com/github/Mr00Jun/Mr00Jun/blob/ccr-0e678ceb-o63yc8/colab/FitMe_GPU.ipynb';
+/** 앞·옆·뒤 영상 2개 → 360° 실사 아바타 파일(fitme-real360.zip)을 만드는 무료 Colab */
+export const COLAB_360_URL = 'https://colab.research.google.com/github/Mr00Jun/Mr00Jun/blob/ccr-0e678ceb-o63yc8/colab/FitMe_360.ipynb';
 
 /** Colab 이 띄워 준 링크(#gpu=주소&key=키)로 들어오면 서버 설정을 꺼냄 */
 export function serverFromHash(): ServerConfig | null {

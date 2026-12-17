@@ -6,7 +6,7 @@ import ProfileForm from './components/ProfileForm';
 import VideoScan from './components/VideoScan';
 import { processScan, type CapturedFrame } from './lib/faceScan';
 import {
-  buildDataset, checkServer, COLAB_URL, deleteJob, fetchHead, pollJob, serverFromHash, submitJob, trainOnServer,
+  buildDataset, checkServer, COLAB_360_URL, COLAB_URL, deleteJob, fetchHead, pollJob, serverFromHash, submitJob, trainOnServer,
   datasetMeta, type ServerConfig, type SplatJobState,
 } from './lib/splatJob';
 import { cropBodyPly, cropSplatPly } from './lib/splatImport';
@@ -520,6 +520,22 @@ export default function App() {
       <a className="ghost small btn" href={COLAB_URL} target="_blank" rel="noreferrer">열기</a>
     </div>
   );
+  // 360° 실사: 개인 영상·결과는 공개 앱에 넣을 수 없어서, 기기마다 파일을 한 번 넣어야 적용돼요
+  const real360Card = !realAvatar && (
+    <section className="real360">
+      <div>
+        <b>🧍 360° 실사 아바타 넣기</b>
+        <span className="muted small">얼굴(앞·옆·뒤통수)·전신 한 바퀴 영상으로 만든 파일(fitme-real360.zip 또는 fitme-avatar-360.zip)을 고르면 바로 적용돼요. 휴대폰·브라우저마다 한 번씩 넣어 주세요.</span>
+      </div>
+      <div className="row-btns">
+        <label className="primary small file-btn">
+          📥 파일 넣기
+          <input type="file" accept=".zip,application/zip,application/x-zip-compressed" hidden onChange={onAvatarFile} />
+        </label>
+        <a className="ghost small btn" href={COLAB_360_URL} target="_blank" rel="noreferrer">무료 Colab에서 만들기</a>
+      </div>
+    </section>
+  );
   const makeReal = async () => {
     if (faceDone && photos.scan && !splatHead) await trainFaceInApp();
     if (bodyScan && !bodySplat) await trainBodyInApp();
@@ -571,7 +587,9 @@ export default function App() {
               </div>
             </div>
 
-            {stepsDone < 3 ? (
+            {real360Card}
+
+            {stepsDone < 3 && !realAvatar ? (
               <section className="checklist">
                 <div className="checklist-head">
                   <b>내 아바타 만들기</b>
@@ -667,7 +685,7 @@ export default function App() {
 
             <h2>내 아바타 파일</h2>
             <div className="more more-body server-box">
-              <p className="muted small">얼굴·전신 스캔과 실사 3D를 한 파일로 저장하거나, 받은 파일(fitme-avatar.zip)을 불러와 그대로 적용해요. 파일은 이 휴대폰에서만 열려요.</p>
+              <p className="muted small">얼굴·전신 스캔과 실사 3D를 한 파일로 저장하거나, 받은 파일(fitme-avatar.zip · 360° 실사 fitme-real360.zip)을 불러와 그대로 적용해요. 파일은 이 휴대폰에서만 열려요. 휴대폰·브라우저(홈 화면 앱 포함)마다 저장 공간이 따로라 각각 한 번씩 넣어야 해요.</p>
               <div className="row-btns">
                 {avatarFileBtn}
                 <button className="ghost" onClick={saveAvatarFile}>📤 내 아바타 파일로 저장</button>

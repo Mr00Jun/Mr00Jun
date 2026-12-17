@@ -305,3 +305,8 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
 .row-btns.tight { gap: 6px; flex-wrap: nowrap; }
 
 .onb-file { margin-top: 18px; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; }
+
+/* 360° 실사 파일 넣기 카드 */
+.real360 { background: var(--surface); border-radius: var(--radius); padding: 14px; margin-top: 12px; display: flex; flex-direction: column; gap: 10px; border: 1px solid var(--accent, #b48cff); }
+.real360 > div:first-child { display: flex; flex-direction: column; gap: 4px; }
+.real360 .row-btns > * { flex: 1; justify-content: center; }
