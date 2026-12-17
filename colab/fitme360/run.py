@@ -7,6 +7,7 @@
 import argparse
 import json
 import os
+import shutil
 import sys
 import time
 import traceback
@@ -64,6 +65,35 @@ def _train(C, zpath, out, kind, init_ply=None, densify=True, lr_scale=1.0, seed=
     return out
 
 
+def _frames_sfm(root, video, n, label):
+    """1/9 영상 → 사진, 2/9 카메라 위치. 한 바퀴 중 일부(빠르게 돈 뒤통수 쪽 등)가 안 이어지면
+    사진을 두 배로 촘촘하게 다시 뽑아서 재시도."""
+    ok = root / 'sfm_ok'
+    for attempt in range(3):
+        log(f'1/9 영상 → 사진 ({label})')
+        frames.extract(video, str(root / 'images'), n, str(root.parent / 'tmp_frames'), log=log)
+        log(f'2/9 모든 프레임의 카메라 위치 계산 ({label})')
+        try:
+            m = sfm.run(root, log=log)
+        except RuntimeError:
+            if attempt == 2:
+                raise
+            log('  카메라 위치를 못 맞춤 → 사진을 두 배로 촘촘하게 다시')
+            shutil.rmtree(root)
+            n *= 2
+            continue
+        cov = sfm.coverage(root)
+        if ok.exists() or cov is None or cov[0] >= 0.9 * cov[1] or attempt == 2:
+            if cov and cov[0] < 0.9 * cov[1] and not ok.exists():
+                log(f'  ⚠️ {label} 영상 일부({cov[1] - cov[0]}장)는 위치를 못 맞췄어요. 그 방향은 덜 선명할 수 있어요 '
+                    '(다음엔 그 부분을 더 천천히 찍어 주세요)')
+            ok.write_text('1')
+            return m
+        log(f'  {cov[1] - cov[0]}장이 안 이어짐 → 사진을 두 배로 촘촘하게 다시')
+        shutil.rmtree(root)
+        n *= 2
+
+
 def _eyes_visible(body_zip, eyes):
     """전신 영상에서 눈이 화면 안에 들어온 프레임 번호 (고개를 돌리고 있을 수 있어 합칠 때 제외)"""
     tj = read_transforms(body_zip)
@@ -106,16 +136,11 @@ def main(argv=None):
     hm = a.height / 100.0
     log(f'모드: {mode} ({"GPU" if gpu else "CPU"})')
 
-    log('1/9 영상 → 사진')
-    frames.extract(a.face, str(W / 'face/images'), C['face_n'], str(W / 'tmp_frames'), log=log)
-    frames.extract(a.body, str(W / 'body/images'), C['body_n'], str(W / 'tmp_frames'), log=log)
-    log('2/9 사람 영역 분리')
+    mf = _frames_sfm(W / 'face', a.face, C['face_n'], '얼굴')
+    mb = _frames_sfm(W / 'body', a.body, C['body_n'], '전신')
+    log('3/9 사람 영역 분리')
     masks.make(str(W / 'face/images'), str(W / 'face/masks'), log=log)
     masks.make(str(W / 'body/images'), str(W / 'body/masks'), log=log)
-    log('3/9 모든 프레임의 카메라 위치 계산 (얼굴)')
-    mf = sfm.run(W / 'face', log=log)
-    log('3/9 모든 프레임의 카메라 위치 계산 (전신)')
-    mb = sfm.run(W / 'body', log=log)
     log('4/9 학습 데이터 만들기')
     fz, bz = str(W / 'face_ds.zip'), str(W / 'body_ds.zip')
     if not os.path.exists(fz):

@@ -120,16 +120,22 @@ def refine(face_ply, body_ply, face_zip, body_zip, init, lmb, starts=5, log=prin
     def f(x, clip=30.0):
         s, R, t = unpack(x)
         Pf = (s * PF @ R.T) + t
+        # 머리 윤곽은 앞뒤가 비슷해서 실루엣만으로는 180° 뒤집힌 답도 나옴 → 처음 추정한 정면(눈·어깨) 근처로 제한
         return (_inside_cost(Pf, CB, clip) + _coverage(Pf, CB, clip, res)
-                + _inside_cost(((PB - t) @ R) / s, CF, clip) + 0.002 * ((x[0] - ls0) / 0.08) ** 2)
+                + _inside_cost(((PB - t) @ R) / s, CF, clip) + 0.002 * ((x[0] - ls0) / 0.08) ** 2
+                + 0.002 * (x[1] / 0.5) ** 2)
 
+    YAW = 0.8  # ±46°
+    lo = np.concatenate([[ls0 - 0.4], [-YAW], t0 - 1.5 * sw])
+    hi = np.concatenate([[ls0 + 0.4], [YAW], t0 + 1.5 * sw])
+    bounds = list(zip(lo, hi))
     x0 = np.concatenate([[ls0], [0.0], t0])
-    xs = [x0] + [x0 + np.concatenate([[rng.normal(0, 0.08)], [rng.normal(0, 0.3)], rng.normal(0, 0.1 * sw, 3)])
-                 for _ in range(starts - 1)]
+    xs = [x0] + [np.clip(x0 + np.concatenate([[rng.normal(0, 0.08)], [rng.normal(0, 0.3)], rng.normal(0, 0.1 * sw, 3)]),
+                         lo + 1e-6, hi - 1e-6) for _ in range(starts - 1)]
     best = None
     for k, x in enumerate(xs):
-        r = minimize(f, x, method='Powell', options=dict(maxiter=3000, xtol=1e-4, ftol=1e-6))
-        r2 = minimize(lambda y: f(y, 10.0), r.x, method='Powell', options=dict(maxiter=3000, xtol=1e-5, ftol=1e-7))
+        r = minimize(f, x, method='Powell', bounds=bounds, options=dict(maxiter=3000, xtol=1e-4, ftol=1e-6))
+        r2 = minimize(lambda y: f(y, 10.0), r.x, method='Powell', bounds=bounds, options=dict(maxiter=3000, xtol=1e-5, ftol=1e-7))
         log(f'  맞추기 {k + 1}/{len(xs)}: 오차 {r2.fun:.4f}, 크기비 {math.exp(r2.x[0]):.3f}, 좌우회전 {math.degrees(r2.x[1]):.1f}°')
         if best is None or r2.fun < best.fun:
             best = r2

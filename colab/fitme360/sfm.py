@@ -1,5 +1,6 @@
 """모든 프레임의 카메라 위치 계산 (COLMAP / pycolmap). 사람은 가만히 서 있고 찍는 사람이 한 바퀴 도는 영상이면
 방 전체가 고정된 장면이라 앞·옆·뒤 모든 프레임이 한 좌표계로 정확히 맞춰짐."""
+import json
 import os
 import shutil
 from pathlib import Path
@@ -12,6 +13,7 @@ def run(root, log=print):
     best = root / 'sparse' / 'best'
     if (best / 'images.bin').exists():
         return best
+    stats = root / 'sfm_stats.json'
     img = root / 'images'
     names = sorted(p.name for p in img.glob('*.jpg'))
     db = root / 'database.db'
@@ -58,12 +60,22 @@ def run(root, log=print):
         return kbest, maps[kbest].num_reg_images()
 
     kbest, nreg = mapping()
-    if nreg < 0.85 * n:  # 덜 이어졌으면 모든 쌍을 비교해서 다시
+    if nreg < 0.85 * n and n <= 150:  # 덜 이어졌으면 모든 쌍을 비교해서 다시 (사진이 많으면 너무 느려서 생략)
         log(f'  {nreg}/{n} 장만 이어짐 → 전체 비교로 다시 시도')
         pycolmap.match_exhaustive(db)
         kbest, nreg = mapping()
     if kbest is None:
         raise RuntimeError('카메라 위치를 계산하지 못했어요. 배경이 보이게, 천천히 한 바퀴 돌며 다시 찍어 주세요.')
     shutil.copytree(out / str(kbest), best)
+    stats.write_text(json.dumps({'reg': int(nreg), 'n': n}))
     log(f'  카메라 위치: {nreg}/{n} 장 맞춤')
     return best
+
+
+def coverage(root):
+    """(맞춰진 장수, 전체 장수) — run() 결과"""
+    p = Path(root) / 'sfm_stats.json'
+    if not p.exists():
+        return None
+    d = json.loads(p.read_text())
+    return d['reg'], d['n']
