@@ -106,6 +106,8 @@ export async function aiDressRealAvatar(
     tryOnFn: (person: string, view: string) => Promise<string>;
     views?: AiView[];
     onStatus?: (s: string) => void;
+    /** 사진 한 장이 끝날 때마다 바로 보여 주기 (자라처럼 실사 사진부터) */
+    onView?: (name: string, ai: string, person: string) => void;
   },
 ): Promise<AiWearResult> {
   const say = opts.onStatus ?? (() => {});
@@ -118,7 +120,9 @@ export async function aiDressRealAvatar(
   const ai: string[] = [];
   for (let k = 0; k < views.length; k++) {
     say(`AI가 옷 입히는 중 (${views[k].name} ${k + 1}/${views.length})`);
-    ai.push(await opts.tryOnFn(shots[k], views[k].name));
+    const one = await opts.tryOnFn(shots[k], views[k].name);
+    ai.push(one);
+    opts.onView?.(views[k].name, one, shots[k]);
   }
   say('AI 결과를 3D에 입히는 중');
   const P = readPly(base.ply);
@@ -194,9 +198,45 @@ export async function aiDressRealAvatar(
   return { ply: out.buffer, views: views.map((vw, k) => ({ name: vw.name, person: shots[k], ai: ai[k] })), notes };
 }
 
+async function loadImg(src: string) {
+  return new Promise<HTMLImageElement>((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+}
+/** 배경 지운 옷 PNG → 흰 바탕 JPEG (투명 부분을 검게 읽는 서버가 있음) */
+async function onWhite(src: string): Promise<Blob> {
+  const img = await loadImg(src);
+  const pad = Math.round(Math.max(img.width, img.height) * 0.06);
+  const c = document.createElement('canvas');
+  c.width = img.width + pad * 2; c.height = img.height + pad * 2;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+  ctx.drawImage(img, pad, pad);
+  return new Promise((res) => c.toBlob((b) => res(b!), 'image/jpeg', 0.95));
+}
+/** 원본 쇼핑몰 사진에서 옷 부분만 넉넉히 잘라냄 (캡처 화면의 글자·버튼 제외) → '모델 착용 사진'으로 */
+async function sourceCrop(item: ClothItem): Promise<Blob | undefined> {
+  if (!item.source || !item.box) return undefined;
+  const img = await loadImg(item.source);
+  const [l, t, bw, bh] = item.box;
+  // box: 분석용 축소본 안에서 옷 PNG 의 왼쪽·위 + 축소본 폭·높이 → 원본 배율로
+  const sx = img.width / bw, sy = img.height / bh;
+  const cut = await loadImg(item.image);
+  const x0 = l * sx, y0 = t * sy, w0 = cut.width * sx, h0 = cut.height * sy;
+  const m = 0.1;
+  const X0 = Math.max(0, x0 - w0 * m), Y0 = Math.max(0, y0 - h0 * m);
+  const X1 = Math.min(img.width, x0 + w0 * (1 + m)), Y1 = Math.min(img.height, y0 + h0 * (1 + 2 * m));
+  if (X1 - X0 < 64 || Y1 - Y0 < 64) return undefined;
+  const c = document.createElement('canvas');
+  c.width = Math.round(X1 - X0); c.height = Math.round(Y1 - Y0);
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+  ctx.drawImage(img, X0, Y0, X1 - X0, Y1 - Y0, 0, 0, c.width, c.height);
+  return new Promise((res) => c.toBlob((b) => res(b ?? undefined), 'image/jpeg', 0.95));
+}
+
 /** Hugging Face 무료 AI 피팅으로 한 장 (설정의 토큰 사용) */
 export async function hfTryOnView(person: string, garment: ClothItem, hfToken: string | undefined, onStatus?: (s: string) => void): Promise<string> {
   const { tryOnHF } = await import('./tryonHF');
   const toBlob = async (d: string) => (await fetch(d)).blob();
-  return tryOnHF(await toBlob(person), { cut: await toBlob(garment.image) }, 'tops', { token: hfToken, onStatus });
+  const model = await sourceCrop(garment).catch(() => undefined);
+  return tryOnHF(await toBlob(person), { cut: await onWhite(garment.image), model }, 'tops', { token: hfToken, onStatus });
 }

@@ -2,8 +2,9 @@
  * 실사 가상 피팅 — Hugging Face 무료 공개 서버(Space)를 휴대폰 브라우저에서 바로 호출
  *
  * 모델 (모두 무료 공개):
+ *  - FASHN 1.5    : 상의 / 하의 / 원피스 (글자·무늬까지 가장 정확)
+ *  - IDM-VTON     : 상의 (자연스러운 편)
  *  - Leffa        : 상의 / 하의 / 원피스
- *  - IDM-VTON     : 상의 (가장 자연스러운 편)
  *  - Kolors Try-On: 상의
  *  - CatVTON      : 상의 / 하의 / 전체
  * 한 곳이 바쁘거나 무료 사용량이 끝나면 다음 곳으로 자동으로 넘어감.
@@ -30,7 +31,8 @@ type Mod = { Client: { connect: (ref: string, o?: Record<string, unknown>) => Pr
 
 /** 상의/하의/원피스별로 시도할 서버 순서 */
 const SPACES: Record<'tops' | 'bottoms' | 'one-pieces', string[]> = {
-  tops: ['yisol/IDM-VTON', 'Nymbo/Virtual-Try-On', 'fashn-ai/fashn-vton-1.5', 'Nymbo/fashn-vton-1.5', 'franciszzj/Leffa', 'levihsu/OOTDiffusion'],
+  // 2026-12 점검: FASHN 1.5 가 글자·무늬까지 가장 정확 (실사 품질 최고) → 먼저, 안 되면 IDM-VTON
+  tops: ['fashn-ai/fashn-vton-1.5', 'yisol/IDM-VTON', 'Nymbo/Virtual-Try-On', 'Nymbo/fashn-vton-1.5', 'franciszzj/Leffa', 'levihsu/OOTDiffusion'],
   bottoms: ['fashn-ai/fashn-vton-1.5', 'Nymbo/fashn-vton-1.5', 'merve/fashn-vton-1.5', 'franciszzj/Leffa', 'levihsu/OOTDiffusion', 'multimodalart/CatVTON-zerogpu'],
   'one-pieces': ['fashn-ai/fashn-vton-1.5', 'Nymbo/fashn-vton-1.5', 'merve/fashn-vton-1.5', 'franciszzj/Leffa', 'levihsu/OOTDiffusion', 'multimodalart/CatVTON-zerogpu'],
 };

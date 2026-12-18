@@ -76,7 +76,10 @@ export default function App() {
   const [myPhoto, setMyPhoto] = useState<string | null>(null);
   const [tryCfg, setTryCfg] = useState<TryOnConfig>({ provider: 'server', serverUrl: '', serverKey: '' });
   /** AI로 자연스럽게 입힌 결과 (입은 옷·사이즈가 같을 때만 씀) */
-  const [aiWear, setAiWear] = useState<{ key: string; ply: ArrayBuffer; front?: string } | null>(null);
+  const [aiWear, setAiWear] = useState<{ key: string; ply: ArrayBuffer; front?: string; photos?: { name: string; ai: string }[] } | null>(null);
+  /** AI 실사 사진 (만드는 중에도 한 장씩) · 크게 보기 */
+  const [aiLive, setAiLive] = useState<{ key: string; photos: { name: string; ai: string }[] } | null>(null);
+  const [aiPhoto, setAiPhoto] = useState<number | null>(null);
   const [aiBusy, setAiBusy] = useState<string | null>(null);
   const [aiOn, setAiOn] = useState(true);
   const serverReady = !!(server.url && server.key && server.consent);
@@ -153,7 +156,7 @@ export default function App() {
   useEffect(() => { if (loaded) dbSet('wearing', wearing); }, [wearing, loaded]);
   useEffect(() => { if (loaded) dbSet('myPhoto', myPhoto); }, [myPhoto, loaded]);
   useEffect(() => { if (loaded) dbSet('tryCfg', tryCfg); }, [tryCfg, loaded]);
-  useEffect(() => { dbGet<{ key: string; ply: ArrayBuffer; front?: string }>('aiWear').then((v) => { if (v) setAiWear(v); }).catch(() => {}); }, []);
+  useEffect(() => { dbGet<{ key: string; ply: ArrayBuffer; front?: string; photos?: { name: string; ai: string }[] }>('aiWear').then((v) => { if (v) setAiWear(v); }).catch(() => {}); }, []);
   useEffect(() => { if (loaded) dbSet('aiWear', aiWear); }, [aiWear, loaded]);
   // 내 전신 사진 기본값: 전신 스캔의 정면 프레임 → 전신 사진
   const defaultMyPhoto = (() => {
@@ -557,25 +560,54 @@ export default function App() {
     if (!realAvatar || wornTops.length !== 1) return;
     const item = wornTops[0];
     setAiBusy('준비 중');
+    const live: { name: string; ai: string }[] = [];
     try {
       const { aiDressRealAvatar, hfTryOnView } = await import('./lib/aiWear');
-      // 토큰이 있으면 비스듬한 양옆도 (무료 사용량을 더 씀)
+      // 자라 AI 피팅처럼: 앞·비스듬히 실사 사진 (뒷모습은 AI가 앞 무늬를 그려 넣기 쉬워 3D 그대로)
+      // 토큰이 있으면 반대쪽 비스듬히도 (무료 사용량을 더 씀)
       const views = tryCfg.hfToken
-        ? [{ name: '앞', angle: 0 }, { name: '뒤', angle: Math.PI }, { name: '왼쪽', angle: 1.2 }, { name: '오른쪽', angle: -1.2 }]
-        : [{ name: '앞', angle: 0 }, { name: '뒤', angle: Math.PI }];
+        ? [{ name: '앞', angle: 0 }, { name: '오른쪽 비스듬히', angle: -0.6 }, { name: '왼쪽 비스듬히', angle: 0.6 }]
+        : [{ name: '앞', angle: 0 }, { name: '오른쪽 비스듬히', angle: -0.6 }];
+      setAiLive({ key: wearKey, photos: [] });
+      // 내 실제 전신 사진이 있으면 그 사진에 먼저 (가장 사진다운 결과)
+      if (defaultMyPhoto) {
+        try {
+          const ai = await hfTryOnView(defaultMyPhoto, item, tryCfg.hfToken || undefined, (st) => setAiBusy(`AI 입히는 중 (내 사진) · ${st}`));
+          live.push({ name: '내 사진', ai });
+          setAiLive({ key: wearKey, photos: [...live] });
+          setAiPhoto(0);
+        } catch { /* 아바타 사진으로 계속 */ }
+      }
       const r = await aiDressRealAvatar(realAvatar, item, profile, {
         views,
         onStatus: (st) => setAiBusy(st),
+        onView: (name, ai) => { live.push({ name, ai }); setAiLive({ key: wearKey, photos: [...live] }); if (live.length === 1) setAiPhoto(0); },
         tryOnFn: (person, view) => hfTryOnView(person, item, tryCfg.hfToken || undefined, (st) => setAiBusy(`AI 입히는 중 (${view}) · ${st}`)),
       });
-      setAiWear({ key: wearKey, ply: r.ply, front: r.views[0]?.ai });
+      setAiWear({ key: wearKey, ply: r.ply, front: r.views[0]?.ai, photos: live });
       setAiOn(true);
     } catch (e) {
-      alert(`AI로 입히기에 실패했어요.\n${(e as Error).message}`);
+      alert(live.length ? `AI 실사 사진 ${live.length}장까지 만들었어요. 나머지는 실패했어요.\n${(e as Error).message}` : `AI로 입히기에 실패했어요.\n${(e as Error).message}`);
     } finally {
       setAiBusy(null);
     }
   };
+  const aiPhotos = (aiLive && aiLive.key === wearKey && aiLive.photos.length ? aiLive.photos : aiWear && aiWear.key === wearKey ? aiWear.photos ?? [] : []);
+  const aiViewer = aiPhoto !== null && aiPhotos[aiPhoto] && (
+    <div className="ai-viewer" onClick={() => setAiPhoto(null)}>
+      <div className="ai-viewer-in" onClick={(e) => e.stopPropagation()}>
+        <img src={aiPhotos[aiPhoto].ai} alt="" />
+        <div className="row-btns">
+          {aiPhotos.map((ph, i) => <button key={i} className={`chip ${i === aiPhoto ? 'on' : ''}`} onClick={() => setAiPhoto(i)}>{ph.name}</button>)}
+          {aiBusy && <span className="muted small">다음 사진 만드는 중…</span>}
+        </div>
+        <div className="row-btns">
+          <a className="chip" href={aiPhotos[aiPhoto].ai} download={`fitme-ai-${aiPhoto + 1}.jpg`}>사진 저장</a>
+          <button className="chip" onClick={() => setAiPhoto(null)}>닫기 (3D로 보기)</button>
+        </div>
+      </div>
+    </div>
+  );
   const wearPanel = realAvatar && showSplat && wornTops.length > 0 && (
     <section className="wear-panel card-like">
       {wornItems.filter((c) => !['shoes', 'acc'].includes(c.category)).map((c) => {
@@ -593,6 +625,16 @@ export default function App() {
           </div>
         );
       })}
+      {aiPhotos.length > 0 && (
+        <div className="ai-photos">
+          <b>✨ AI 실사 사진</b>
+          <div className="ai-thumbs">
+            {aiPhotos.map((ph, i) => (
+              <button key={i} className="ai-thumb" onClick={() => setAiPhoto(i)}><img src={ph.ai} alt={ph.name} /><span>{ph.name}</span></button>
+            ))}
+          </div>
+        </div>
+      )}
       {aiWear && aiWear.key === wearKey ? (
         <div className="row-btns">
           <button className={`chip ${aiOn ? 'on' : ''}`} onClick={() => setAiOn(true)}>✨ AI로 입힌 모습</button>
@@ -600,10 +642,10 @@ export default function App() {
         </div>
       ) : (
         <button className="primary ai-wear-btn" disabled={!!aiBusy || wornTops.length !== 1} onClick={runAiWear}>
-          {aiBusy ?? (wornTops.length === 1 ? '✨ AI로 자연스럽게 입히기 (무료 AI · 1~3분)' : 'AI 입히기는 상의 한 벌씩 돼요')}
+          {aiBusy ?? (wornTops.length === 1 ? '✨ AI 실사 피팅 · 사진으로 보기 (무료 AI · 1~3분)' : 'AI 입히기는 상의 한 벌씩 돼요')}
         </button>
       )}
-      <p className="muted small">사이즈를 바꾸면 길이·품이 바로 바뀌어요. AI 입히기는 무료 AI 피팅 서버(Hugging Face)에 아바타를 찍은 사진을 보내 주름·마감을 실제처럼 다시 그려요.</p>
+      <p className="muted small">사이즈를 바꾸면 길이·품이 바로 바뀌어요. AI 실사 피팅은 자라 AI 피팅처럼 학습된 AI(FASHN·IDM-VTON, Hugging Face 무료 서버)가 내 사진·아바타 사진에 옷을 실제 사진처럼 그려요. 결과 사진은 3D에도 입혀져요.</p>
     </section>
   );
 
@@ -654,6 +696,7 @@ export default function App() {
             </div>
 
             {wearPanel}
+            {aiViewer}
             {real360Card}
 
             {stepsDone < 3 && !realAvatar ? (
