@@ -33,8 +33,9 @@ import { detectFaceLandmarks, LM } from './lib/faceMesh';
 import { computeFaceMetrics } from './lib/faceMetrics';
 import {
   DEFAULT_PROFILE, DEFAULT_STYLE,
-  type AvatarStyle, type ClothItem, type Look, type Photos, type Profile,
+  type AvatarStyle, type ClothItem, type ClothSize, type Look, type Photos, type Profile,
 } from './lib/types';
+import { CLOTH_SIZES, fitInfo } from './lib/sizing';
 
 type Tab = 'avatar' | 'closet' | 'looks' | 'me';
 const SKIN_PRESETS = ['#f6d7c3', '#eac0a2', '#e0b293', '#c99470', '#a8734f', '#7a4e33', '#4f3222'];
@@ -74,6 +75,10 @@ export default function App() {
   const cancelTrain = useRef(false);
   const [myPhoto, setMyPhoto] = useState<string | null>(null);
   const [tryCfg, setTryCfg] = useState<TryOnConfig>({ provider: 'server', serverUrl: '', serverKey: '' });
+  /** AI로 자연스럽게 입힌 결과 (입은 옷·사이즈가 같을 때만 씀) */
+  const [aiWear, setAiWear] = useState<{ key: string; ply: ArrayBuffer; front?: string } | null>(null);
+  const [aiBusy, setAiBusy] = useState<string | null>(null);
+  const [aiOn, setAiOn] = useState(true);
   const serverReady = !!(server.url && server.key && server.consent);
   const [gpuOnline, setGpuOnline] = useState(false);
   // 앱이 이미 열린 상태에서 Colab 연결 링크를 눌렀을 때
@@ -148,6 +153,8 @@ export default function App() {
   useEffect(() => { if (loaded) dbSet('wearing', wearing); }, [wearing, loaded]);
   useEffect(() => { if (loaded) dbSet('myPhoto', myPhoto); }, [myPhoto, loaded]);
   useEffect(() => { if (loaded) dbSet('tryCfg', tryCfg); }, [tryCfg, loaded]);
+  useEffect(() => { dbGet<{ key: string; ply: ArrayBuffer; front?: string }>('aiWear').then((v) => { if (v) setAiWear(v); }).catch(() => {}); }, []);
+  useEffect(() => { if (loaded) dbSet('aiWear', aiWear); }, [aiWear, loaded]);
   // 내 전신 사진 기본값: 전신 스캔의 정면 프레임 → 전신 사진
   const defaultMyPhoto = (() => {
     if (bodyScan?.frames.length) {
@@ -541,6 +548,65 @@ export default function App() {
     if (bodyScan && !bodySplat) await trainBodyInApp();
   };
 
+  const wornItems = wearing.map((id) => closet.find((c) => c.id === id)).filter((c): c is ClothItem => !!c);
+  const wornTops = wornItems.filter((c) => ['top', 'outer', 'dress', 'set'].includes(c.category));
+  const wearKey = wornTops.map((w) => `${w.id}:${w.size ?? ''}:${w.sub ?? ''}`).join(',');
+  const aiPly = realAvatar && aiOn && aiWear && wornTops.length && aiWear.key === wearKey ? aiWear.ply : null;
+  const setItemSize = (id: string, size: ClothSize) => setCloset(closet.map((c) => (c.id === id ? { ...c, size } : c)));
+  const runAiWear = async () => {
+    if (!realAvatar || wornTops.length !== 1) return;
+    const item = wornTops[0];
+    setAiBusy('준비 중');
+    try {
+      const { aiDressRealAvatar, hfTryOnView } = await import('./lib/aiWear');
+      // 토큰이 있으면 비스듬한 양옆도 (무료 사용량을 더 씀)
+      const views = tryCfg.hfToken
+        ? [{ name: '앞', angle: 0 }, { name: '뒤', angle: Math.PI }, { name: '왼쪽', angle: 1.2 }, { name: '오른쪽', angle: -1.2 }]
+        : [{ name: '앞', angle: 0 }, { name: '뒤', angle: Math.PI }];
+      const r = await aiDressRealAvatar(realAvatar, item, profile, {
+        views,
+        onStatus: (st) => setAiBusy(st),
+        tryOnFn: (person, view) => hfTryOnView(person, item, tryCfg.hfToken || undefined, (st) => setAiBusy(`AI 입히는 중 (${view}) · ${st}`)),
+      });
+      setAiWear({ key: wearKey, ply: r.ply, front: r.views[0]?.ai });
+      setAiOn(true);
+    } catch (e) {
+      alert(`AI로 입히기에 실패했어요.\n${(e as Error).message}`);
+    } finally {
+      setAiBusy(null);
+    }
+  };
+  const wearPanel = realAvatar && showSplat && wornTops.length > 0 && (
+    <section className="wear-panel card-like">
+      {wornItems.filter((c) => !['shoes', 'acc'].includes(c.category)).map((c) => {
+        const fi = fitInfo(c.category, c.size, profile);
+        return (
+          <div key={c.id} className="wear-row">
+            <div className="wear-size">
+              <img className="chip-face" src={c.image} alt="" />
+              <b>{c.name}</b>
+              {CLOTH_SIZES.map((z) => (
+                <button key={z} className={(c.size ?? fi.size) === z ? 'chip on' : 'chip'} onClick={() => setItemSize(c.id, z)}>{z}{z === fi.recommended ? '★' : ''}</button>
+              ))}
+            </div>
+            <div className={`fit-note ${fi.tone}`}>{fi.size} · {fi.label}</div>
+          </div>
+        );
+      })}
+      {aiWear && aiWear.key === wearKey ? (
+        <div className="row-btns">
+          <button className={`chip ${aiOn ? 'on' : ''}`} onClick={() => setAiOn(true)}>✨ AI로 입힌 모습</button>
+          <button className={`chip ${aiOn ? '' : 'on'}`} onClick={() => setAiOn(false)}>기본 모습</button>
+        </div>
+      ) : (
+        <button className="primary ai-wear-btn" disabled={!!aiBusy || wornTops.length !== 1} onClick={runAiWear}>
+          {aiBusy ?? (wornTops.length === 1 ? '✨ AI로 자연스럽게 입히기 (무료 AI · 1~3분)' : 'AI 입히기는 상의 한 벌씩 돼요')}
+        </button>
+      )}
+      <p className="muted small">사이즈를 바꾸면 길이·품이 바로 바뀌어요. AI 입히기는 무료 AI 피팅 서버(Hugging Face)에 아바타를 찍은 사진을 보내 주름·마감을 실제처럼 다시 그려요.</p>
+    </section>
+  );
+
   return (
     <div className="app">
       <header className="top">
@@ -553,7 +619,7 @@ export default function App() {
           <div className="avatar-page">
             <div className="stage">
               <Avatar3D profile={profile} photos={photos} style={style} viewRef={viewRef} splatHead={showSplat && !realAvatar ? splatHead : null}
-                bodySplat={showSplat && !realAvatar ? bodySplat : null} bodyScan={bodyScan} realAvatar={showSplat ? realAvatar : null}
+                bodySplat={showSplat && !realAvatar ? bodySplat : null} bodyScan={bodyScan} realAvatar={showSplat ? realAvatar : null} realOverride={aiPly}
                 wearing={wearing.map((id) => closet.find((c) => c.id === id)).filter((c): c is ClothItem => !!c)} />
               <div className="view-btns">
                 {([['front', '정면'], ['side', '옆'], ['back', '뒤'], ['face', '얼굴']] as const).map(([k, l]) => (
@@ -587,6 +653,7 @@ export default function App() {
               </div>
             </div>
 
+            {wearPanel}
             {real360Card}
 
             {stepsDone < 3 && !realAvatar ? (

@@ -75,10 +75,35 @@ export const CLOTH_CATEGORIES: Record<ClothCategory, string> = {
   acc: '액세서리',
 };
 
+/** 표준 의류 분류 (대분류 → 소분류). 대분류는 입히는 자리(상의/하의…)를 정함 */
+export const CLOTH_TAXONOMY: Record<ClothCategory, { label: string; subs: string[] }> = {
+  top: { label: '상의', subs: ['반소매 티셔츠', '긴소매 티셔츠', '민소매 티셔츠', '셔츠/블라우스', '피케/카라 티셔츠', '맨투맨/스웨트셔츠', '후드 티셔츠', '니트/스웨터', '터틀넥', '기타 상의'] },
+  outer: { label: '아우터', subs: ['재킷', '블레이저/수트 재킷', '가디건', '점퍼/블루종', '코트', '패딩', '베스트', '기타 아우터'] },
+  bottom: { label: '하의', subs: ['청바지', '면바지', '슬랙스/수트 팬츠', '트레이닝/조거 팬츠', '반바지', '스커트', '레깅스', '기타 하의'] },
+  dress: { label: '원피스', subs: ['미니 원피스', '미디 원피스', '맥시 원피스', '점프수트'] },
+  set: { label: '상하의 세트', subs: ['정장 세트', '트레이닝 세트', '기타 세트'] },
+  shoes: { label: '신발', subs: ['운동화', '구두', '부츠', '샌들/슬리퍼'] },
+  acc: { label: '액세서리', subs: ['모자', '가방', '안경/선글라스', '시계/주얼리', '기타'] },
+};
+
+export type ClothSize = 'S' | 'M' | 'L' | 'XL' | 'XXL' | 'XXXL';
+
+/** 소분류 → 소매 길이 */
+export function sleeveOf(sub?: string): 'long' | 'short' | 'none' | undefined {
+  if (!sub) return undefined;
+  if (/반소매|피케|카라/.test(sub)) return 'short';
+  if (/민소매|베스트/.test(sub)) return 'none';
+  return 'long';
+}
+
 export interface ClothItem {
   id: string;
   name: string;
   category: ClothCategory;
+  /** 소분류 (예: 터틀넥, 청바지) */
+  sub?: string;
+  /** 옷 사이즈 — 이 크기로 아바타에 입힘 */
+  size?: ClothSize;
   image: string; // 배경 제거된 PNG dataURL (옷만)
   createdAt: number;
   /** 원본 쇼핑몰 사진 (실사 입어보기에 그대로 사용 — 모델 착용 사진이 결과가 가장 좋음) */

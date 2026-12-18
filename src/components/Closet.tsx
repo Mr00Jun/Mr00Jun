@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import CameraCapture from './CameraCapture';
 import { fileToDataUrl, removeBackground } from '../lib/image';
-import { analyzeGarment, type GarmentKind } from '../lib/garment';
+import { cutGarment } from '../lib/garmentCut';
+import { CLOTH_SIZES, fitInfo, recommendSize } from '../lib/sizing';
 import { photoTo3d, type Model3D } from '../lib/photoTo3d';
 import Model3DViewer from './Model3DViewer';
 import { tryOn, tryOnReady, warmTryOn, type TryOnCategory, type TryOnConfig } from '../lib/tryon';
 import { bestBodyFrames, type BodyPick } from '../lib/bodyFromVideo';
-import { CLOTH_CATEGORIES, type ClothCategory, type ClothItem, type Look, type Profile } from '../lib/types';
+import { CLOTH_CATEGORIES, CLOTH_TAXONOMY, DEFAULT_PROFILE, type ClothCategory, type ClothItem, type ClothSize, type Look, type Profile } from '../lib/types';
 import { checkFullBody, makeFullBody, type FullBodyCheck } from '../lib/fullBody';
 import { buildBodyDataset, dressBodyScan, type BodyScanData } from '../lib/bodyScan';
 
@@ -34,9 +35,13 @@ interface Props {
   profile?: Profile;
 }
 
-interface DraftPiece { image: string; name: string; category: ClothCategory; keep: boolean; box?: [number, number, number, number] }
-
-const KIND_TO_CAT: Record<GarmentKind, ClothCategory> = { top: 'top', bottom: 'bottom', dress: 'dress' };
+/** 사진 한 장 = 옷 한 벌 */
+interface PhotoDraft {
+  id: string; source: string; category: ClothCategory; sub: string; size: ClothSize; name: string;
+  image?: string; box?: [number, number, number, number]; message?: string; busy?: boolean; keep: boolean;
+}
+/** 분류에 따라 사진에서 무엇만 남길지 */
+const WANT: Record<ClothCategory, 'top' | 'bottom' | 'full'> = { top: 'top', outer: 'top', bottom: 'bottom', dress: 'full', set: 'full', shoes: 'full', acc: 'full' };
 const CAT_TO_TRYON: Partial<Record<ClothCategory, TryOnCategory>> = { top: 'tops', outer: 'tops', bottom: 'bottoms', set: 'one-pieces', dress: 'one-pieces' };
 const uid = () => crypto.randomUUID?.() ?? String(Date.now() + Math.random());
 
@@ -48,7 +53,8 @@ export default function Closet({ mode, onShowLooks, items, onChange, looks, onLo
   const [pickFor, setPickFor] = useState<ClothItem | null>(null);
   const [filter, setFilter] = useState<ClothCategory | 'all'>('all');
   const [busy, setBusy] = useState<string | null>(null);
-  const [draft, setDraft] = useState<{ source: string; pieces: DraftPiece[]; message: string } | null>(null);
+  const [drafts, setDrafts] = useState<PhotoDraft[] | null>(null);
+  const prof = profile ?? DEFAULT_PROFILE;
   const [capturing, setCapturing] = useState(false);
   const [fitting, setFitting] = useState<{ status: string; result?: string; itemIds: string[]; error?: string } | null>(null);
   const [chainPick, setChainPick] = useState(false);
@@ -107,40 +113,44 @@ export default function Closet({ mode, onShowLooks, items, onChange, looks, onLo
   useEffect(() => { if (view === 'clothes' && myPhoto) warmTryOn(tryCfg, 'tops'); }, [view, myPhoto, tryCfg]);
   const meRef = useRef<HTMLInputElement>(null);
 
-  // ---- 쇼핑몰 사진 → 옷만 자동 추출 ----
-  const addFromPhoto = async (src: string) => {
-    setBusy('옷을 찾는 중…');
+  // ---- 쇼핑몰 사진 → 사진마다 옷 한 벌, 고른 분류에 맞는 부분만 자동 추출 ----
+  const extract = async (d: PhotoDraft) => {
+    setDrafts((l) => l && l.map((x) => (x.id === d.id ? { ...x, busy: true } : x)));
     try {
-      const r = await analyzeGarment(src);
-      const top = r.pieces.find((p) => p.kind === 'top'), bottom = r.pieces.find((p) => p.kind === 'bottom');
-      const setPiece = top && bottom ? await joinPieces(top, bottom) : null;
-      setDraft({
-        source: src,
-        message: setPiece ? `${r.message} · 위아래 한 벌로 한 번에 입히려면 '상하의 세트'를 쓰세요` : r.message,
-        pieces: [...(setPiece ? [{ image: setPiece.image, box: setPiece.box, keep: true, category: 'set' as ClothCategory, name: '상하의 세트' }] : []), ...r.pieces.map((p) => ({
-          image: p.image,
-          box: p.box,
-          keep: true,
-          category: KIND_TO_CAT[p.kind],
-          name: p.kind === 'top' ? '상의' : p.kind === 'bottom' ? '하의' : '원피스',
-        }))],
-      });
+      const r = await cutGarment(d.source, WANT[d.category]);
+      setDrafts((l) => l && l.map((x) => (x.id === d.id && x.category === d.category ? { ...x, image: r.image, box: r.box, message: r.message, busy: false } : x)));
     } catch (e) {
-      alert((e as Error).message);
-    } finally {
-      setBusy(null);
+      setDrafts((l) => l && l.map((x) => (x.id === d.id ? { ...x, busy: false, message: `옷을 찾지 못했어요: ${(e as Error).message}` } : x)));
+    }
+  };
+  const addPhotos = async (srcs: string[]) => {
+    const rec = recommendSize(prof, 'top');
+    const list: PhotoDraft[] = srcs.map((source) => ({ id: uid(), source, category: 'top', sub: '', size: rec, name: '', keep: true, busy: true }));
+    setDrafts((l) => [...(l ?? []), ...list]);
+    for (const d of list) await extract(d);
+  };
+  const updateDraft = (d: PhotoDraft, patch: Partial<PhotoDraft>) => {
+    const nd = { ...d, ...patch };
+    setDrafts((l) => l && l.map((x) => (x.id === d.id ? nd : x)));
+    if (patch.category && patch.category !== d.category) {
+      // 분류가 바뀌면 그 부분만 다시 따냄 (예: 상의 → 아래 바지 지움, 하의 → 위 상의 지움)
+      if (patch.size === undefined) nd.size = recommendSize(prof, patch.category === 'bottom' ? 'bottom' : 'top');
+      nd.sub = '';
+      setDrafts((l) => l && l.map((x) => (x.id === d.id ? nd : x)));
+      extract(nd);
     }
   };
 
   const saveDraft = () => {
-    if (!draft) return;
+    if (!drafts) return;
     const now = Date.now();
-    const added = draft.pieces.filter((p) => p.keep).map<ClothItem>((p) => ({
-      id: uid(), name: p.name.trim() || CLOTH_CATEGORIES[p.category], category: p.category,
-      image: p.image, source: draft.source, box: p.box, createdAt: now,
+    const added = drafts.filter((p) => p.keep && p.image).map<ClothItem>((p) => ({
+      id: uid(), name: p.name.trim() || p.sub || CLOTH_CATEGORIES[p.category], category: p.category, sub: p.sub || undefined,
+      size: ['shoes', 'acc'].includes(p.category) ? undefined : p.size,
+      image: p.image!, source: p.source, box: p.box, createdAt: now,
     }));
     onChange([...added, ...items]);
-    setDraft(null);
+    setDrafts(null);
   };
 
   // ---- 실사 입어보기 ----
@@ -320,7 +330,7 @@ export default function Closet({ mode, onShowLooks, items, onChange, looks, onLo
                   <div className="card-body">
                     <div>
                       <div className="card-name">{it.name}</div>
-                      <div className="muted small">{CLOTH_CATEGORIES[it.category]}</div>
+                      <div className="muted small">{it.sub ?? CLOTH_CATEGORIES[it.category]}{it.size ? ` · ${it.size}` : ''}</div>
                     </div>
                     <button className="ghost small" onClick={() => onChange(items.filter((x) => x.id !== it.id))} aria-label="삭제">✕</button>
                   </div>
@@ -351,11 +361,12 @@ export default function Closet({ mode, onShowLooks, items, onChange, looks, onLo
       )}
 
       {view === 'clothes' && <div className="fab-row">
-        <button className="fab" onClick={() => shopRef.current?.click()}>＋ 쇼핑몰 사진으로 추가</button>
+        <button className="fab" onClick={() => shopRef.current?.click()}>＋ 옷 사진 올리기 (여러 장 OK)</button>
         <button className="fab ghost-fab" onClick={() => setCapturing(true)} aria-label="직접 찍기">📷</button>
       </div>}
-      <input ref={shopRef} type="file" accept="image/*" hidden onChange={async (e) => {
-        const f = e.target.files?.[0]; if (f) addFromPhoto(await fileToDataUrl(f)); e.target.value = '';
+      <input ref={shopRef} type="file" accept="image/*" multiple hidden onChange={async (e) => {
+        const fs = [...(e.target.files ?? [])]; e.target.value = '';
+        if (fs.length) addPhotos(await Promise.all(fs.map(fileToDataUrl)));
       }} />
 
       {capturing && (
@@ -366,7 +377,7 @@ export default function Closet({ mode, onShowLooks, items, onChange, looks, onLo
             setBusy('배경 지우는 중…');
             const cut = await removeBackground(img, 40);
             setBusy(null);
-            setDraft({ source: img, message: '옷 사진', pieces: [{ image: cut, keep: true, category: 'top', name: '' }] });
+            setDrafts((l) => [...(l ?? []), { id: uid(), source: img, image: cut, category: 'top', sub: '', size: recommendSize(prof, 'top'), name: '', keep: true, message: '직접 찍은 옷' }]);
           }} />
       )}
 
@@ -431,33 +442,55 @@ export default function Closet({ mode, onShowLooks, items, onChange, looks, onLo
       {busy && <div className="modal processing"><div className="spinner" /><p>{busy}</p></div>}
 
       {/* 추출 결과 확인 */}
-      {draft && (
+      {drafts && (
         <div className="modal">
           <div className="modal-head">
-            <button className="ghost" onClick={() => setDraft(null)}>✕</button>
-            <strong>{draft.message}</strong>
+            <button className="ghost" onClick={() => setDrafts(null)}>✕</button>
+            <strong>사진마다 옷 정보 정하기 ({drafts.length}장)</strong>
             <span />
           </div>
           <div className="modal-body">
-            <img className="source-thumb" src={draft.source} alt="원본" />
-            {draft.pieces.map((p, i) => {
-              const set = (patch: Partial<DraftPiece>) => setDraft({ ...draft, pieces: draft.pieces.map((q, j) => (j === i ? { ...q, ...patch } : q)) });
+            <p className="muted small">분류를 고르면 그 부분만 남겨요. 예) 상의 사진에 바지가 조금 보이면 상의를 고르면 바지는 지워져요.</p>
+            {drafts.map((d) => {
+              const kind = d.category === 'bottom' ? 'bottom' : 'top';
+              const rec = recommendSize(prof, kind);
+              const sized = !['shoes', 'acc'].includes(d.category);
+              const fi = sized ? fitInfo(d.category, d.size, prof) : null;
               return (
-                <div key={i} className={`piece ${p.keep ? '' : 'off'}`}>
-                  <div className="piece-img checker"><img src={p.image} alt="" /></div>
+                <div key={d.id} className={`piece photo-draft ${d.keep ? '' : 'off'}`}>
+                  <div className="draft-imgs">
+                    <img className="draft-src" src={d.source} alt="올린 사진" />
+                    <div className="piece-img checker">{d.busy ? <div className="spinner" /> : d.image ? <img src={d.image} alt="" /> : <span className="muted small">옷 없음</span>}</div>
+                  </div>
+                  {d.message && <div className="muted small">{d.message}</div>}
                   <div className="piece-form">
-                    <label className="field row"><input type="checkbox" checked={p.keep} onChange={(e) => set({ keep: e.target.checked })} /><span>옷장에 넣기</span></label>
-                    <input type="text" placeholder="이름 (예: 차콜 정장 재킷)" value={p.name} onChange={(e) => set({ name: e.target.value })} />
+                    <label className="field row"><input type="checkbox" checked={d.keep} onChange={(e) => updateDraft(d, { keep: e.target.checked })} /><span>옷장에 넣기</span></label>
+                    <div className="field-label">분류</div>
                     <div className="chips">
-                      {(Object.keys(CLOTH_CATEGORIES) as ClothCategory[]).map((c) => (
-                        <button key={c} className={p.category === c ? 'chip on' : 'chip'} onClick={() => set({ category: c })}>{CLOTH_CATEGORIES[c]}</button>
+                      {(Object.keys(CLOTH_TAXONOMY) as ClothCategory[]).map((c) => (
+                        <button key={c} className={d.category === c ? 'chip on' : 'chip'} onClick={() => updateDraft(d, { category: c })}>{CLOTH_TAXONOMY[c].label}</button>
                       ))}
                     </div>
+                    <select value={d.sub} onChange={(e) => updateDraft(d, { sub: e.target.value })}>
+                      <option value="">세부 종류 (선택)</option>
+                      {CLOTH_TAXONOMY[d.category].subs.map((x) => <option key={x} value={x}>{x}</option>)}
+                    </select>
+                    {sized && <>
+                      <div className="field-label">사이즈 <span className="muted small">(내 몸 추천 {rec})</span></div>
+                      <div className="chips size-chips">
+                        {CLOTH_SIZES.map((z) => (
+                          <button key={z} className={d.size === z ? 'chip on' : 'chip'} onClick={() => updateDraft(d, { size: z })}>{z}{z === rec ? ' ★' : ''}</button>
+                        ))}
+                      </div>
+                      {fi && <div className={`fit-note ${fi.tone}`}>{fi.label}</div>}
+                    </>}
+                    <input type="text" placeholder="이름 (예: 네이비 터틀넥)" value={d.name} onChange={(e) => updateDraft(d, { name: e.target.value })} />
                   </div>
                 </div>
               );
             })}
-            <button className="primary" onClick={saveDraft} disabled={!draft.pieces.some((p) => p.keep)}>옷장에 저장</button>
+            <button className="ghost" onClick={() => shopRef.current?.click()}>＋ 사진 더 올리기</button>
+            <button className="primary" onClick={saveDraft} disabled={!drafts.some((p) => p.keep && p.image) || drafts.some((p) => p.busy)}>옷장에 저장 ({drafts.filter((p) => p.keep && p.image).length}벌)</button>
           </div>
         </div>
       )}
@@ -529,18 +562,4 @@ export default function Closet({ mode, onShowLooks, items, onChange, looks, onLo
       )}
     </div>
   );
-}
-
-/** 상의 + 하의 조각을 원래 자리대로 합쳐 한 벌 그림으로 */
-async function joinPieces(a: { image: string; box: [number, number, number, number] }, b: { image: string; box: [number, number, number, number] }) {
-  const load = (src: string) => new Promise<HTMLImageElement>((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
-  const [ia, ib] = await Promise.all([load(a.image), load(b.image)]);
-  const x0 = Math.min(a.box[0], b.box[0]), y0 = Math.min(a.box[1], b.box[1]);
-  const x1 = Math.max(a.box[0] + ia.width, b.box[0] + ib.width), y1 = Math.max(a.box[1] + ia.height, b.box[1] + ib.height);
-  const c = document.createElement('canvas');
-  c.width = x1 - x0; c.height = y1 - y0;
-  const ctx = c.getContext('2d')!;
-  ctx.drawImage(ib, b.box[0] - x0, b.box[1] - y0);
-  ctx.drawImage(ia, a.box[0] - x0, a.box[1] - y0);
-  return { image: c.toDataURL('image/png'), box: [x0, y0, a.box[2], a.box[3]] as [number, number, number, number] };
 }

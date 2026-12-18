@@ -12,6 +12,7 @@ import { composeHeadTexture } from '../lib/image';
 import { SPLAT_ORIGIN, datasetMeta } from '../lib/splatJob';
 import { fillBackOfHead } from '../lib/splatImport';
 import { loadWornGarment } from '../lib/garmentWear';
+import { dressRealAvatar, type RealJoints } from '../lib/realWear';
 import type { ClothItem } from '../lib/types';
 import { computeFaceMetrics } from '../lib/faceMetrics';
 import type { BodyScanData } from '../lib/bodyScan';
@@ -33,9 +34,17 @@ interface Props {
   wearing?: ClothItem[];
   /** 360° 실사 아바타 (영상 전체로 만든 실제 모습, 미터·y 위·발밑 원점·정면 +z). 있으면 마네킹 대신 그대로 표시 */
   realAvatar?: RealAvatar | null;
+  /** AI로 입힌 실사 아바타 (있으면 이걸 그대로 표시) */
+  realOverride?: ArrayBuffer | null;
 }
 
-export interface RealAvatar { ply: ArrayBuffer; heightM: number; headY: number; createdAt: number }
+export interface RealAvatar {
+  ply: ArrayBuffer; heightM: number; headY: number; createdAt: number;
+  /** 어깨·팔꿈치·손목·골반 위치 (앱 좌표). 있으면 옷 소매를 팔에 정확히 맞춤 */
+  joints?: RealJoints;
+  /** 점마다 부위: 0 몸 · 1 오른팔 · 2 왼팔 · 3 머리 · 4/5 오른/왼 소매 */
+  labels?: Uint8Array;
+}
 
 export type AvatarView = 'front' | 'side' | 'back' | 'face';
 
@@ -68,7 +77,7 @@ function flyTo(ctx: Ctx, view: AvatarView) {
 }
 
 /** three.js 씬: 아바타를 마우스/터치로 돌려볼 수 있음 */
-export default function Avatar3D({ profile, photos, style, autoRotate, viewRef, splatHead, bodySplat, bodyScan, wearing, realAvatar }: Props) {
+export default function Avatar3D({ profile, photos, style, autoRotate, viewRef, splatHead, bodySplat, bodyScan, wearing, realAvatar, realOverride }: Props) {
   const mountRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<Ctx | null>(null);
   const [avatarVersion, setAvatarVersion] = useState(0);
@@ -434,6 +443,7 @@ export default function Avatar3D({ profile, photos, style, autoRotate, viewRef, 
   }, [bodySplat, bodyScan, splatHead, photos.frontLandmarks, avatarVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- 360° 실사 아바타: 앞·옆·뒤를 모두 찍은 영상으로 만든 실제 모습을 그대로 표시 ----
+  const realWearKey = (wearing ?? []).filter((w) => ['top', 'outer', 'dress', 'set'].includes(w.category)).map((w) => `${w.id}:${w.size ?? ''}:${w.sub ?? ''}`).join(',');
   useEffect(() => {
     const ctx = sceneRef.current;
     const a = ctx?.avatar;
@@ -443,7 +453,15 @@ export default function Avatar3D({ profile, photos, style, autoRotate, viewRef, 
     (async () => {
       const { SparkRenderer, SplatMesh, SplatFileType } = await import('@sparkjsdev/spark');
       if (!ctx.spark) { ctx.spark = new SparkRenderer({ renderer: ctx.renderer }); ctx.scene.add(ctx.spark); }
-      const m = new SplatMesh({ fileBytes: realAvatar.ply.slice(0), fileType: SplatFileType.PLY });
+      // 입은 옷(상의·아우터·원피스)이 있으면 아바타 표면을 옷 색·사이즈대로 바꿔서 표시
+      const worn = (wearing ?? []).filter((w) => ['top', 'outer', 'dress', 'set'].includes(w.category));
+      let bytes = realAvatar.ply;
+      if (realOverride) bytes = realOverride.slice(0);
+      else if (worn.length) {
+        try { bytes = (await dressRealAvatar(realAvatar, worn, profile)).ply; } catch (e) { console.warn('실사 아바타 옷 입히기 실패', e); }
+        if (cancelled) return;
+      }
+      const m = new SplatMesh({ fileBytes: bytes === realAvatar.ply ? bytes.slice(0) : bytes, fileType: SplatFileType.PLY });
       await m.initialized;
       if (cancelled) { m.dispose?.(); return; }
       group.add(m);
@@ -461,7 +479,7 @@ export default function Avatar3D({ profile, photos, style, autoRotate, viewRef, 
       a.group.visible = true;
       ctx.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     };
-  }, [realAvatar, avatarVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [realAvatar, avatarVersion, realWearKey, profile.gender, realOverride]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return <div ref={mountRef} className="avatar-canvas" />;
 }
