@@ -8,14 +8,15 @@ fs.mkdirSync(OUT, { recursive: true });
 const get = async (u) => { const r = await fetch(u); if (!r.ok) throw new Error(`${u} ${r.status}`); return r; };
 (async () => {
   const report = { started: new Date().toISOString() };
-  const tree = await (await get('https://huggingface.co/api/spaces/franciszzj/Leffa/tree/main?recursive=true')).json();
+  // 옷 원본: CatVTON 예시 사람 사진 중 다른 남자 모델 (상의 + 바지가 보이는 '모델 착용 사진')
+  const tree = await (await get('https://huggingface.co/api/spaces/zhengchong/CatVTON/tree/main?recursive=true')).json();
   const files = tree.filter((f) => f.type === 'file' && /\.(jpe?g|png|webp)$/i.test(f.path)).map((f) => f.path);
-  report.leffa = files.slice(0, 60);
-  const src = files.find((p) => /person/i.test(p) && /upper|tops|1/i.test(p)) ?? files.find((p) => /person/i.test(p));
+  report.cat = files.filter((p) => /person/.test(p)).slice(0, 40);
+  const src = files.find((p) => /person\/men\//.test(p) && !/model_5/.test(p)) ?? files.find((p) => /person\//.test(p) && !/model_5/.test(p));
   report.src = src;
   const imgs = {
     person: Buffer.from(await (await get('https://huggingface.co/spaces/zhengchong/CatVTON/resolve/main/resource/demo/example/person/men/model_5.png')).arrayBuffer()),
-    source: Buffer.from(await (await get(`https://huggingface.co/spaces/franciszzj/Leffa/resolve/main/${src}`)).arrayBuffer()),
+    source: Buffer.from(await (await get(`https://huggingface.co/spaces/zhengchong/CatVTON/resolve/main/${src}`)).arrayBuffer()),
   };
   for (const [k, v] of Object.entries(imgs)) fs.writeFileSync(path.join(OUT, `in2_${k}.jpg`), v);
   const b = await chromium.launch();
