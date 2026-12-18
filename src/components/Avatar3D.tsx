@@ -451,12 +451,15 @@ export default function Avatar3D({ profile, photos, style, autoRotate, viewRef, 
       a.group.visible = false;
       ctx.headY = realAvatar.headY;
       ctx.H = realAvatar.heightM || ctx.H;
+      // 실사 아바타는 화면 해상도 그대로(최대 3배) 그려 더 선명하게 (고해상도 폰에서 2배로 줄여 그리면 흐려 보임)
+      ctx.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 3));
     })().catch((e) => console.warn('실사 아바타 표시 실패', e));
     return () => {
       cancelled = true;
       ctx.scene.remove(group);
       group.traverse((o) => (o as unknown as { dispose?: () => void }).dispose?.());
       a.group.visible = true;
+      ctx.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     };
   }, [realAvatar, avatarVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
