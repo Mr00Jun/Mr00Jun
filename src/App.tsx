@@ -556,6 +556,18 @@ export default function App() {
   const wearKey = wornTops.map((w) => `${w.id}:${w.size ?? ''}:${w.sub ?? ''}`).join(',');
   const aiPly = realAvatar && aiOn && aiWear && wornTops.length && aiWear.key === wearKey ? aiWear.ply : null;
   const setItemSize = (id: string, size: ClothSize) => setCloset(closet.map((c) => (c.id === id ? { ...c, size } : c)));
+  // AI 실사 피팅에 쓸 내 실제 전신 사진: 직접 올린 사진 → 전신 스캔 정면 프레임
+  const aiMyPhoto = photos.body.front ?? defaultMyPhoto;
+  const pickMyPhoto = async (f?: File) => {
+    if (!f) return;
+    const url = await new Promise<string>((res) => { const fr = new FileReader(); fr.onload = () => res(fr.result as string); fr.readAsDataURL(f); });
+    const img = await new Promise<HTMLImageElement>((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+    c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
+    setBody('front', c.toDataURL('image/jpeg', 0.92));
+  };
   const runAiWear = async () => {
     if (!realAvatar || wornTops.length !== 1) return;
     const item = wornTops[0];
@@ -570,9 +582,9 @@ export default function App() {
         : [{ name: '앞', angle: 0 }, { name: '오른쪽 비스듬히', angle: -0.6 }];
       setAiLive({ key: wearKey, photos: [] });
       // 내 실제 전신 사진이 있으면 그 사진에 먼저 (가장 사진다운 결과)
-      if (defaultMyPhoto) {
+      if (aiMyPhoto) {
         try {
-          const ai = await hfTryOnView(defaultMyPhoto, item, tryCfg.hfToken || undefined, (st) => setAiBusy(`AI 입히는 중 (내 사진) · ${st}`));
+          const ai = await hfTryOnView(aiMyPhoto, item, tryCfg.hfToken || undefined, (st) => setAiBusy(`AI 입히는 중 (내 사진) · ${st}`));
           live.push({ name: '내 사진', ai });
           setAiLive({ key: wearKey, photos: [...live] });
           setAiPhoto(0);
@@ -635,6 +647,14 @@ export default function App() {
           </div>
         </div>
       )}
+      <div className="ai-me">
+        {aiMyPhoto ? <img src={aiMyPhoto} alt="" /> : <span className="ai-me-empty">👤</span>}
+        <div>
+          <b>{aiMyPhoto ? '내 전신 사진에 실사로 입혀요' : '내 전신 사진을 올리면 진짜 사진처럼 나와요'}</b>
+          <span className="muted small">{aiMyPhoto ? '아바타 사진보다 내 실제 사진이 훨씬 사실적이에요.' : '자라 AI 피팅처럼 실제 사진에 입혀야 실사 품질이 나와요. 머리부터 무릎 아래까지 정면으로.'}</span>
+          <label className="chip ai-me-btn">{aiMyPhoto ? '다른 사진으로' : '📷 전신 사진 올리기'}<input type="file" accept="image/*" hidden onChange={(e) => { void pickMyPhoto(e.target.files?.[0]); e.target.value = ''; }} /></label>
+        </div>
+      </div>
       {aiWear && aiWear.key === wearKey ? (
         <div className="row-btns">
           <button className={`chip ${aiOn ? 'on' : ''}`} onClick={() => setAiOn(true)}>✨ AI로 입힌 모습</button>

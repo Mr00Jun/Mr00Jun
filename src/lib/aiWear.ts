@@ -59,13 +59,19 @@ function makeCam(av: RealAvatarLike, angle: number): Cam {
 /** 아바타를 사진처럼 찍기 (흰 배경) */
 async function renderViews(ply: ArrayBuffer, cams: Cam[]): Promise<string[]> {
   const { SparkRenderer, SplatMesh, SplatFileType } = await import('@sparkjsdev/spark');
+  // 2배 크기로 찍고 줄여서 → 점 가장자리가 매끈하고 또렷한 사진 (AI가 원본 화질을 그대로 이어받음)
+  const SS = 2;
   const canvas = document.createElement('canvas');
-  canvas.width = W; canvas.height = H;
+  canvas.width = W * SS; canvas.height = H * SS;
   canvas.style.cssText = 'position:fixed;left:-99999px;top:0;width:768px;height:1024px;pointer-events:none';
   document.body.appendChild(canvas);
+  const small = document.createElement('canvas');
+  small.width = W; small.height = H;
+  const sctx = small.getContext('2d')!;
+  sctx.imageSmoothingEnabled = true; sctx.imageSmoothingQuality = 'high';
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, preserveDrawingBuffer: true });
   renderer.setPixelRatio(1);
-  renderer.setSize(W, H, false);
+  renderer.setSize(W * SS, H * SS, false);
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0xffffff);
   const spark = new SparkRenderer({ renderer });
@@ -77,7 +83,9 @@ async function renderViews(ply: ArrayBuffer, cams: Cam[]): Promise<string[]> {
   try {
     for (const c of cams) {
       for (let k = 0; k < 12; k++) { renderer.render(scene, c.cam); await new Promise((r) => setTimeout(r, 100)); }
-      out.push(canvas.toDataURL('image/jpeg', 0.93));
+      sctx.fillStyle = '#fff'; sctx.fillRect(0, 0, W, H);
+      sctx.drawImage(canvas, 0, 0, W, H);
+      out.push(small.toDataURL('image/jpeg', 0.94));
     }
   } finally {
     mesh.dispose?.();
