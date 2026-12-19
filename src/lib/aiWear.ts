@@ -84,7 +84,8 @@ async function renderViews(ply: ArrayBuffer, cams: Cam[]): Promise<string[]> {
 export function sizeShape(item: ClothItem, profile: Profile, chestCm: number, garmentChestCm: number): { wf: number; dlM: number } {
   // AI 옷은 이미 몸 + 6cm 정도 여유로 그려짐 → 그보다 큰 만큼만 넓힘 (몸보다 작은 사이즈여도 몸을 줄이진 않음)
   const extra = garmentChestCm - (chestCm + 3) - 6;
-  const wf = 1 + Math.min(0.14, Math.max(0, extra) / chestCm);
+  // 사진을 옆으로 많이 늘리면 팔이 벌어지고 몸에 붙은 주름까지 늘어나 어색함 → 팔이 거의 안 움직이는 5%까지만
+  const wf = 1 + Math.min(0.05, (Math.max(0, extra) / chestCm) * 0.5);
   // 총장: AI 옷 길이 = 내 몸에 맞는 사이즈의 길이로 보고, 고른 사이즈와의 차이만큼 밑단을 내리거나 올림
   let dlM = 0;
   if (item.category === 'top' || item.category === 'outer') {

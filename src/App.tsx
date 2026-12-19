@@ -661,7 +661,7 @@ export default function App() {
           <label className="chip ai-me-btn">{photos.body.front ? '다른 사진으로' : '📷 전신 사진 올리기'}<input type="file" accept="image/*" hidden onChange={(e) => { void pickMyPhoto(e.target.files?.[0]); e.target.value = ''; }} /></label>
         </div>
       </div>
-      <p className="muted small">사이즈를 바꾸면 길이·품이 바로 바뀌어요. 실사 입히기는 학습된 AI(FASHN, Hugging Face 무료 서버)가 내 아바타에 체형은 그대로 두고 옷만 실제 사진처럼 입혀요. 사이즈가 크면 몸통·소매가 넉넉하고 밑단이 길어지고, 작으면 밑단이 짧아져요 (몸은 그대로). 3D 돌려 보기는 계산한 옷 모양이에요.</p>
+      <p className="muted small">사이즈를 바꾸면 길이·품이 바로 바뀌어요. 실사 입히기는 학습된 AI(FASHN, Hugging Face 무료 서버)가 내 아바타에 체형은 그대로 두고 옷만 실제 사진처럼 입혀요. 사이즈가 크면 밑단이 길고 품이 살짝 넉넉해지고, 작으면 밑단이 짧아져요 (몸은 그대로). 3D 돌려 보기는 계산한 옷 모양이에요.</p>
     </section>
   );
 
