@@ -183,8 +183,11 @@ export async function aiDressRealAvatar(
       const im = imgs[k];
       const cr = im[pi], cg = im[pi + 1], cb = im[pi + 2];
       if (cr > 236 && cg > 236 && cb > 236) continue; // AI 결과에서 배경
-      // AI가 몸 밖으로 옷을 줄였거나 살을 드러낸 곳: 원래 찍은 사진과 너무 다르면서 살색이면 건너뜀
       const sr = shotPx[k][pi], sg = shotPx[k][pi + 1], sb = shotPx[k][pi + 2];
+      // 배경과 섞인 옷 가장자리(밝은 무채색)는 옷이 원래 밝은 색이 아니면 건너뜀 → 흰 줄 안 생김
+      const lo = Math.min(cr, cg, cb), hi = Math.max(cr, cg, cb);
+      if (lo > 185 && hi - lo < 30 && Math.min(sr, sg, sb) < 150) continue;
+      // AI가 몸 밖으로 옷을 줄였거나 살을 드러낸 곳: 원래 찍은 사진과 너무 다르면서 살색이면 건너뜀
       const skin = cr - cb > 30 && cr > 110 && cr > cg;
       if (skin && Math.abs(cr - sr) + Math.abs(cg - sg) + Math.abs(cb - sb) > 90) continue;
       const w = cos * cos;

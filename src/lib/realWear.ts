@@ -1058,7 +1058,9 @@ export async function dressRealAvatar(av: RealAvatarLike, items: ClothItem[], pr
     const garmentChest = dims.chest + (isOuter ? 8 : 0);
     // 여유 = 옷 가슴둘레 - 지금 몸 단면(원래 옷 포함) 둘레
     const ease = (garmentChest - (chestCm ? chestCm + 3 : garmentChest - 8)) / 100;
-    const offT = clamp(ease / (2 * Math.PI), 0.003, 0.05) + 0.003 + layer * 0.008;
+    // 여유는 몸 둘레에 고르게 뜨지 않음: 니트·티는 어깨·가슴·배 앞에 닿고 옆·뒤로만 늘어짐 → 보이는 거리는 절반 정도
+    const drape = isOuter ? 0.75 : 0.45;
+    const offT = clamp((ease * drape) / (2 * Math.PI), 0.003, 0.04) + 0.003 + layer * 0.008;
     const sk = sleeveOf(it.sub) ?? (g.sleeveRows > (g.hem - g.shoulderRow) * 0.55 ? 'long' : g.sleeveRows > 6 ? 'short' : 'none');
     const sleeveLen = sk === 'long' ? dims.sleeve / 100 - 0.05 : sk === 'short' ? dims.sleeve / 100 * 0.33 : 0;
     const collarH = (g.hps - g.top) * m;
@@ -1159,7 +1161,7 @@ export async function dressRealAvatar(av: RealAvatarLike, items: ClothItem[], pr
     const offTAt = (y: number) => 0.003 + layer * 0.008 + (offT - 0.003 - layer * 0.008) * (1 - smooth01(y, shY - 0.05, topY)) * (1 - 0.3 * (1 - smooth01(y, hemY, hemY + 0.035)));
 
     // ===== 소매 =====
-    const sOff = clamp(offT * 0.4, 0.005, 0.024) + layer * 0.006;
+    const sOff = clamp(offT * 0.35, 0.004, 0.018) + layer * 0.006;
     const sleeves = sk === 'none' ? [] : arms.map((a) => ({ a, end: sk === 'long' ? Math.min(sleeveLen, a.A + 0.015) : Math.min(sleeveLen, a.A) })).filter((x) => x.end > 0.03);
     const nArm = sleeves.length;
     const excess = sleeves.length ? Math.max(0, sleeveLen - sleeves[0].a.A) : 0;
