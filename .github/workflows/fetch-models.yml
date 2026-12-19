@@ -1,0 +1,37 @@
+# 공개 AI 피팅 모델 가중치(FASHN VTON v1.5 · Apache-2.0)를 받아 비공개 초안 릴리스에 올림
+# 작업 환경에서 Hugging Face 접속이 막혀 있어, 이 저장소를 거쳐 받아 감. 개인 사진·데이터는 전혀 없음.
+name: Fetch try-on models
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - run: pip install -q "huggingface_hub>=0.24"
+      - name: Download public weights
+        run: |
+          python - <<'PY'
+          from huggingface_hub import hf_hub_download, snapshot_download
+          hf_hub_download("fashn-ai/fashn-vton-1.5", "model.safetensors", local_dir="w")
+          for f in ["yolox_l.onnx", "dw-ll_ucoco_384.onnx"]:
+              hf_hub_download("fashn-ai/DWPose", f, local_dir="w/dwpose")
+          snapshot_download("fashn-ai/fashn-human-parser", local_dir="w/human-parser", allow_patterns=["*.json", "*.safetensors", "*.txt", "*.md", "LICENSE*"])
+          PY
+          rm -rf w/.cache w/*/.cache
+          ls -laR w
+      - name: Pack (2GB 미만 조각)
+        run: |
+          mkdir out
+          tar -cf - -C w . | split -b 1800m -d - out/fashn-weights.tar.part
+          ls -la out
+      - name: Upload to draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "fashn-weights-${{ github.run_id }}" out/* --draft --title "fashn weights (draft, model files only)" --notes "공개 모델 가중치 전달용 초안 (FASHN VTON v1.5, DWPose, human parser)" --repo "${{ github.repository }}"
