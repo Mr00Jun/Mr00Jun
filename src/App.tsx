@@ -556,8 +556,6 @@ export default function App() {
   const wearKey = wornTops.map((w) => `${w.id}:${w.size ?? ''}:${w.sub ?? ''}`).join(',');
   const aiPly = realAvatar && aiOn && aiWear && wornTops.length && aiWear.key === wearKey ? aiWear.ply : null;
   const setItemSize = (id: string, size: ClothSize) => setCloset(closet.map((c) => (c.id === id ? { ...c, size } : c)));
-  // AI 실사 피팅에 쓸 내 실제 전신 사진: 직접 올린 사진 → 전신 스캔 정면 프레임
-  const aiMyPhoto = photos.body.front ?? defaultMyPhoto;
   const pickMyPhoto = async (f?: File) => {
     if (!f) return;
     const url = await new Promise<string>((res) => { const fr = new FileReader(); fr.onload = () => res(fr.result as string); fr.readAsDataURL(f); });
@@ -575,27 +573,25 @@ export default function App() {
     const live: { name: string; ai: string }[] = [];
     try {
       const { aiDressRealAvatar, hfTryOnView } = await import('./lib/aiWear');
-      // 자라 AI 피팅처럼: 앞·비스듬히 실사 사진 (뒷모습은 AI가 앞 무늬를 그려 넣기 쉬워 3D 그대로)
-      // 토큰이 있으면 반대쪽 비스듬히도 (무료 사용량을 더 씀)
+      // 내 아바타(실제 체형 그대로)에 실사로: 앞·비스듬히 (토큰이 있으면 반대쪽·뒤도 — 무료 사용량을 더 씀)
       const views = tryCfg.hfToken
-        ? [{ name: '앞', angle: 0 }, { name: '오른쪽 비스듬히', angle: -0.6 }, { name: '왼쪽 비스듬히', angle: 0.6 }]
+        ? [{ name: '앞', angle: 0 }, { name: '오른쪽 비스듬히', angle: -0.6 }, { name: '왼쪽 비스듬히', angle: 0.6 }, { name: '뒤', angle: Math.PI }]
         : [{ name: '앞', angle: 0 }, { name: '오른쪽 비스듬히', angle: -0.6 }];
       setAiLive({ key: wearKey, photos: [] });
-      // 내 실제 전신 사진이 있으면 그 사진에 먼저 (가장 사진다운 결과)
-      if (aiMyPhoto) {
-        try {
-          const ai = await hfTryOnView(aiMyPhoto, item, tryCfg.hfToken || undefined, (st) => setAiBusy(`AI 입히는 중 (내 사진) · ${st}`));
-          live.push({ name: '내 사진', ai });
-          setAiLive({ key: wearKey, photos: [...live] });
-          setAiPhoto(0);
-        } catch { /* 아바타 사진으로 계속 */ }
-      }
       const r = await aiDressRealAvatar(realAvatar, item, profile, {
         views,
         onStatus: (st) => setAiBusy(st),
         onView: (name, ai) => { live.push({ name, ai }); setAiLive({ key: wearKey, photos: [...live] }); if (live.length === 1) setAiPhoto(0); },
         tryOnFn: (person, view) => hfTryOnView(person, item, tryCfg.hfToken || undefined, (st) => setAiBusy(`AI 입히는 중 (${view}) · ${st}`)),
       });
+      // 내 실제 전신 사진을 올렸으면 그 사진에도 한 장 (선택)
+      if (photos.body.front) {
+        try {
+          const ai = await hfTryOnView(photos.body.front, item, tryCfg.hfToken || undefined, (st) => setAiBusy(`AI 입히는 중 (내 사진) · ${st}`));
+          live.push({ name: '내 사진', ai });
+          setAiLive({ key: wearKey, photos: [...live] });
+        } catch { /* 아바타 사진만으로도 충분 */ }
+      }
       setAiWear({ key: wearKey, ply: r.ply, front: r.views[0]?.ai, photos: live });
       setAiOn(true);
     } catch (e) {
@@ -647,25 +643,25 @@ export default function App() {
           </div>
         </div>
       )}
-      <div className="ai-me">
-        {aiMyPhoto ? <img src={aiMyPhoto} alt="" /> : <span className="ai-me-empty">👤</span>}
-        <div>
-          <b>{aiMyPhoto ? '내 전신 사진에 실사로 입혀요' : '내 전신 사진을 올리면 진짜 사진처럼 나와요'}</b>
-          <span className="muted small">{aiMyPhoto ? '아바타 사진보다 내 실제 사진이 훨씬 사실적이에요.' : '자라 AI 피팅처럼 실제 사진에 입혀야 실사 품질이 나와요. 머리부터 무릎 아래까지 정면으로.'}</span>
-          <label className="chip ai-me-btn">{aiMyPhoto ? '다른 사진으로' : '📷 전신 사진 올리기'}<input type="file" accept="image/*" hidden onChange={(e) => { void pickMyPhoto(e.target.files?.[0]); e.target.value = ''; }} /></label>
-        </div>
-      </div>
       {aiWear && aiWear.key === wearKey ? (
         <div className="row-btns">
-          <button className={`chip ${aiOn ? 'on' : ''}`} onClick={() => setAiOn(true)}>✨ AI로 입힌 모습</button>
-          <button className={`chip ${aiOn ? '' : 'on'}`} onClick={() => setAiOn(false)}>기본 모습</button>
+          {aiPhotos.length > 0 && <button className="chip on" onClick={() => setAiPhoto(0)}>✨ 실사 사진 크게 보기</button>}
+          <button className="chip" disabled={!!aiBusy} onClick={runAiWear}>{aiBusy ?? '다시 만들기'}</button>
         </div>
       ) : (
         <button className="primary ai-wear-btn" disabled={!!aiBusy || wornTops.length !== 1} onClick={runAiWear}>
-          {aiBusy ?? (wornTops.length === 1 ? '✨ AI 실사 피팅 · 사진으로 보기 (무료 AI · 1~3분)' : 'AI 입히기는 상의 한 벌씩 돼요')}
+          {aiBusy ?? (wornTops.length === 1 ? '✨ 내 아바타에 실사로 입히기 (무료 AI · 1~3분)' : 'AI 입히기는 상의 한 벌씩 돼요')}
         </button>
       )}
-      <p className="muted small">사이즈를 바꾸면 길이·품이 바로 바뀌어요. AI 실사 피팅은 자라 AI 피팅처럼 학습된 AI(FASHN·IDM-VTON, Hugging Face 무료 서버)가 내 사진·아바타 사진에 옷을 실제 사진처럼 그려요. 결과 사진은 3D에도 입혀져요.</p>
+      <div className="ai-me">
+        {photos.body.front ? <img src={photos.body.front} alt="" /> : <span className="ai-me-empty">👤</span>}
+        <div>
+          <b>{photos.body.front ? '내 사진에도 한 장 더 입혀요' : '내 실제 사진에도 입혀 보기 (선택)'}</b>
+          <span className="muted small">머리부터 무릎 아래까지 정면 사진이면 돼요. 사진은 이 기기에만 저장돼요.</span>
+          <label className="chip ai-me-btn">{photos.body.front ? '다른 사진으로' : '📷 전신 사진 올리기'}<input type="file" accept="image/*" hidden onChange={(e) => { void pickMyPhoto(e.target.files?.[0]); e.target.value = ''; }} /></label>
+        </div>
+      </div>
+      <p className="muted small">사이즈를 바꾸면 길이·품이 바로 바뀌어요. 실사 입히기는 학습된 AI(FASHN, Hugging Face 무료 서버)가 내 아바타에 체형은 그대로 두고 옷만 실제 사진처럼 입혀요. 고른 사이즈 여유만큼 옷이 넉넉해져요. 3D 돌려 보기는 계산한 옷 모양이에요.</p>
     </section>
   );
 

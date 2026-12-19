@@ -2,16 +2,14 @@
  * AI로 자연스럽게 입히기 (360° 실사 아바타)
  *
  * 1) realWear 로 사이즈(총장·소매·여유)에 맞는 3D 옷 형태를 먼저 입힘
- * 2) 그 모습을 앞·뒤(+ 토큰이 있으면 비스듬히 양쪽)에서 사진처럼 찍음
- * 3) 사진마다 무료 AI 가상 피팅(IDM-VTON 등, Hugging Face)이 옷을 실제처럼 다시 그림
- *    — 옷 사진이 반듯하게 펼쳐져 있지 않아도 학습된 모델이 주름·마감을 자연스럽게 만듦
- * 4) AI 가 그린 사진들을 3D 옷 점마다 보이는 방향에서 가져와 다시 칠함 → 돌려 봐도 자연스럽게
+ * 2) 원래 아바타(실제 체형)를 앞·비스듬히에서 사진처럼 찍음
+ * 3) 사진마다 무료 AI 가상 피팅(FASHN 등, Hugging Face)이 체형은 그대로 두고 옷만 실제처럼 입힘
+ * 4) 고른 사이즈의 여유만큼 옷을 몸 중심에서 부드럽게 넓힘 (몸은 줄이지 않음)
+ * 3D 회전 보기는 계산으로 만든 옷(실제 체형 + 사이즈 여유)을 그대로 씀
  */
 import * as THREE from 'three';
 import type { ClothItem, Profile } from './types';
 import { dressRealAvatar, type RealAvatarLike } from './realWear';
-
-const C0 = 0.28209479177387814;
 
 export interface AiView { name: string; angle: number }
 export interface AiWearResult { ply: ArrayBuffer; views: { name: string; person: string; ai: string }[]; notes: string[] }
@@ -19,20 +17,6 @@ export interface AiWearResult { ply: ArrayBuffer; views: { name: string; person:
 interface Cam { cam: THREE.PerspectiveCamera; pos: THREE.Vector3 }
 
 const W = 768, H = 1024;
-
-function readPly(buf: ArrayBuffer) {
-  const head = new TextDecoder().decode(new Uint8Array(buf, 0, Math.min(8192, buf.byteLength)));
-  const end = head.indexOf('end_header\n') + 'end_header\n'.length;
-  const off: Record<string, number> = {};
-  let n = 0, k = 0;
-  for (const l of head.slice(0, end).split('\n')) {
-    const t = l.trim().split(/\s+/);
-    if (t[0] === 'element' && t[1] === 'vertex') n = +t[2];
-    if (t[0] === 'property') off[t[2]] = k++;
-  }
-  const base = new TextEncoder().encode(head.slice(0, end)).length;
-  return { base, n, S: k, off, f32: new Float32Array(buf.slice(base, base + n * k * 4)) };
-}
 
 /** 몸 가운데·앞 방향에 맞춘 카메라 (머리부터 무릎 아래까지, 3:4) */
 function makeCam(av: RealAvatarLike, angle: number): Cam {
@@ -95,16 +79,39 @@ async function renderViews(ply: ArrayBuffer, cams: Cam[]): Promise<string[]> {
   return out;
 }
 
-async function pixels(src: string): Promise<Uint8ClampedArray> {
+/**
+ * 사이즈만큼 옷을 자연스럽게 키우기: AI는 옷을 몸에 딱 맞게 그리므로,
+ * 고른 사이즈의 여유(옷 가슴둘레 - 몸)만큼 목 아래~밑단 줄을 몸 중심에서 부드럽게 넓힘 (팔도 같이 바깥으로)
+ * 몸보다 작은 사이즈여도 몸을 줄이지는 않음
+ */
+async function sizeAdjust(src: string, c: Cam, av: RealAvatarLike, base: { chestCm: number; fit?: { garmentChestCm: number; topY: number; hemY: number } }): Promise<string> {
+  const f = base.fit, j = av.joints;
+  if (!f || !j || !base.chestCm) return src;
+  const extra = f.garmentChestCm - (base.chestCm + 3) - 6; // AI 옷은 이미 6cm 정도 여유
+  const sMax = 1 + Math.min(0.12, Math.max(0, extra) / (base.chestCm + 3) * 0.6);
+  if (sMax < 1.005) return src;
   const img = await new Promise<HTMLImageElement>((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
-  const c = document.createElement('canvas');
-  c.width = W; c.height = H;
-  const ctx = c.getContext('2d', { willReadFrequently: true })!;
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(0, 0, W, H);
-  // AI 결과가 다른 비율이면 가운데 맞춤으로 늘림 (보통 768x1024 그대로)
-  ctx.drawImage(img, 0, 0, W, H);
-  return ctx.getImageData(0, 0, W, H).data;
+  const cw = img.width, ch = img.height;
+  const cx3 = (j.shR[0] + j.shL[0]) / 2, cz3 = (j.shR[2] + j.shL[2]) / 2;
+  const m = new THREE.Matrix4().multiplyMatrices(c.cam.projectionMatrix, c.cam.matrixWorldInverse);
+  const proj = (y: number) => { const v = new THREE.Vector3(cx3, y, cz3).applyMatrix4(m); return { x: ((v.x + 1) / 2) * cw, y: ((1 - v.y) / 2) * ch }; };
+  const pt = proj(f.topY), ph = proj(f.hemY);
+  const span = Math.max(10, ph.y - pt.y);
+  const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const out = document.createElement('canvas'); out.width = cw; out.height = ch;
+  const ctx = out.getContext('2d')!;
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cw, ch);
+  ctx.drawImage(img, 0, 0);
+  for (let y = 0; y < ch; y++) {
+    const k = smooth(pt.y - 0.05 * span, pt.y + 0.3 * span, y) * (1 - smooth(ph.y, ph.y + 0.15 * span, y));
+    const s = 1 + (sMax - 1) * k;
+    if (s < 1.001) continue;
+    const t = Math.min(1, Math.max(0, (y - pt.y) / span));
+    const cx = pt.x + (ph.x - pt.x) * t;
+    // 목적지 줄 전체 = 원본에서 cx 기준 1/s 로 줄인 구간
+    ctx.drawImage(img, cx - cx / s, y, cw / s, 1, 0, y, cw, 1);
+  }
+  return out.toDataURL('image/jpeg', 0.93);
 }
 
 export async function aiDressRealAvatar(
@@ -124,89 +131,19 @@ export async function aiDressRealAvatar(
   const views = opts.views ?? [{ name: '앞', angle: 0 }, { name: '뒤', angle: Math.PI }];
   const cams = views.map((v) => makeCam(av, v.angle));
   say('아바타 사진 찍는 중');
-  const shots = await renderViews(base.ply, cams);
+  // AI 에는 옷 입히기 전 원래 아바타(실제 체형이 드러나는 모습)를 보냄
+  //  → 3D 옷 껍데기를 입힌 사진을 주면 AI가 그 안의 몸을 짐작하느라 체형·팔 위치가 바뀜
+  const people = await renderViews(av.ply, cams);
   const ai: string[] = [];
   for (let k = 0; k < views.length; k++) {
     say(`AI가 옷 입히는 중 (${views[k].name} ${k + 1}/${views.length})`);
-    const one = await opts.tryOnFn(shots[k], views[k].name);
+    const one = await sizeAdjust(await opts.tryOnFn(people[k], views[k].name), cams[k], av, base);
     ai.push(one);
-    opts.onView?.(views[k].name, one, shots[k]);
+    opts.onView?.(views[k].name, one, people[k]);
   }
-  say('AI 결과를 3D에 입히는 중');
-  const P = readPly(base.ply);
-  const { f32: F, n, S, off } = P;
-  const X = off.x, Y = off.y, Z = off.z, NX = off.nx, D0 = off.f_dc_0, OP = off.opacity;
-  // 보이는지 판정용 깊이 지도 (1/4 해상도)
-  const ZW = W / 4, ZH = H / 4;
-  const imgs = await Promise.all(ai.map(pixels));
-  const shotPx = await Promise.all(shots.map(pixels));
-  const v = new THREE.Vector3();
-  const proj = cams.map((c) => {
-    const m = new THREE.Matrix4().multiplyMatrices(c.cam.projectionMatrix, c.cam.matrixWorldInverse);
-    const zb = new Float32Array(ZW * ZH).fill(Infinity);
-    for (let i = 0; i < n; i++) {
-      if (F[i * S + OP] < 0) continue; // 흐린 점 제외
-      v.set(F[i * S + X], F[i * S + Y], F[i * S + Z]);
-      const d = v.distanceTo(c.pos);
-      v.applyMatrix4(m);
-      const px = Math.floor(((v.x + 1) / 2) * ZW), py = Math.floor(((1 - v.y) / 2) * ZH);
-      for (let oy = 0; oy <= 1; oy++) for (let ox = 0; ox <= 1; ox++) {
-        const qx = px + ox, qy = py + oy;
-        if (qx < 0 || qy < 0 || qx >= ZW || qy >= ZH) continue;
-        if (d < zb[qy * ZW + qx]) zb[qy * ZW + qx] = d;
-      }
-    }
-    return { m, zb };
-  });
-  let painted = 0;
-  for (let i = base.genStart; i < n; i++) {
-    const px3 = new THREE.Vector3(F[i * S + X], F[i * S + Y], F[i * S + Z]);
-    const nrm = new THREE.Vector3(F[i * S + NX], F[i * S + NX + 1], F[i * S + NX + 2]);
-    let r = 0, g = 0, b = 0, ws = 0;
-    for (let k = 0; k < cams.length; k++) {
-      const c = cams[k];
-      const dir = c.pos.clone().sub(px3);
-      const dist = dir.length();
-      const cos = nrm.dot(dir.divideScalar(dist));
-      if (cos <= 0.15) continue;
-      v.copy(px3).applyMatrix4(proj[k].m);
-      const fx = ((v.x + 1) / 2) * W, fy = ((1 - v.y) / 2) * H;
-      if (fx < 1 || fy < 1 || fx >= W - 1 || fy >= H - 1) continue;
-      const zx = Math.floor(fx / 4), zy = Math.floor(fy / 4);
-      let zmin = Infinity;
-      for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
-        const qx = zx + ox, qy = zy + oy;
-        if (qx >= 0 && qy >= 0 && qx < ZW && qy < ZH) zmin = Math.min(zmin, proj[k].zb[qy * ZW + qx]);
-      }
-      if (dist > zmin + 0.02) continue; // 가려짐
-      const pi = (Math.floor(fy) * W + Math.floor(fx)) * 4;
-      const im = imgs[k];
-      const cr = im[pi], cg = im[pi + 1], cb = im[pi + 2];
-      if (cr > 236 && cg > 236 && cb > 236) continue; // AI 결과에서 배경
-      const sr = shotPx[k][pi], sg = shotPx[k][pi + 1], sb = shotPx[k][pi + 2];
-      // 배경과 섞인 옷 가장자리(밝은 무채색)는 옷이 원래 밝은 색이 아니면 건너뜀 → 흰 줄 안 생김
-      const lo = Math.min(cr, cg, cb), hi = Math.max(cr, cg, cb);
-      if (lo > 185 && hi - lo < 30 && Math.min(sr, sg, sb) < 150) continue;
-      // AI가 몸 밖으로 옷을 줄였거나 살을 드러낸 곳: 원래 찍은 사진과 너무 다르면서 살색이면 건너뜀
-      const skin = cr - cb > 30 && cr > 110 && cr > cg;
-      if (skin && Math.abs(cr - sr) + Math.abs(cg - sg) + Math.abs(cb - sb) > 90) continue;
-      const w = cos * cos;
-      r += cr * w; g += cg * w; b += cb * w; ws += w;
-    }
-    if (ws < 0.02) continue;
-    const t = Math.min(1, ws * 2.5);
-    for (let ch = 0; ch < 3; ch++) {
-      const old = F[i * S + D0 + ch] * C0 + 0.5;
-      const nw = [r, g, b][ch] / ws / 255;
-      F[i * S + D0 + ch] = (old * (1 - t) + nw * t - 0.5) / C0;
-    }
-    painted++;
-  }
-  const out = new Uint8Array(base.ply.byteLength);
-  out.set(new Uint8Array(base.ply, 0, P.base), 0);
-  out.set(new Uint8Array(F.buffer), P.base);
-  const notes = [...base.notes, `AI 결과로 옷 ${Math.round((painted / Math.max(1, n - base.genStart)) * 100)}% 칠함`];
-  return { ply: out.buffer, views: views.map((vw, k) => ({ name: vw.name, person: shots[k], ai: ai[k] })), notes };
+  // AI 실사 결과는 사진으로 보여 줌. 방향마다 AI 옷 길이·띠 위치가 조금씩 달라 3D 점에 칠하면 얼룩지므로,
+  // 3D 회전 보기는 계산으로 만든 옷(실제 체형 + 사이즈 여유)을 그대로 씀
+  return { ply: base.ply, views: views.map((vw, k) => ({ name: vw.name, person: people[k], ai: ai[k] })), notes: [...base.notes, `AI 실사 사진 ${ai.length}장`] };
 }
 
 async function loadImg(src: string) {

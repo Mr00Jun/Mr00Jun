@@ -642,7 +642,7 @@ interface Arm {
   oldEnd: number; skin: RGB;
 }
 
-export interface WearResult { ply: ArrayBuffer; notes: string[]; chestCm: number; /** 새로 만든 옷 점이 시작하는 번호 (그 뒤 전부 옷) */ genStart: number }
+export interface WearResult { ply: ArrayBuffer; notes: string[]; chestCm: number; /** 새로 만든 옷 점이 시작하는 번호 (그 뒤 전부 옷) */ genStart: number; /** 윗옷 치수: 옷 가슴둘레, 목 아래·밑단 높이(m) */ fit?: { garmentChestCm: number; topY: number; hemY: number } }
 
 export async function dressRealAvatar(av: RealAvatarLike, items: ClothItem[], profile: Profile): Promise<WearResult> {
   const p = parsePly(av.ply);
@@ -651,6 +651,7 @@ export async function dressRealAvatar(av: RealAvatarLike, items: ClothItem[], pr
   const X = off.x, Y = off.y, Z = off.z, D0 = off.f_dc_0;
   const J = av.joints ?? guessJoints(F, n, S, H);
   const notes: string[] = [];
+  let fit: WearResult['fit'];
   const pos = (i: number): V3 => [F[i * S + X], F[i * S + Y], F[i * S + Z]];
 
   // 몸 방향: 왼쪽(사람 기준) = 오른어깨→왼어깨, 앞 = 왼쪽 × 위.  (u, y, w) 는 오른손 좌표계
@@ -1066,6 +1067,7 @@ export async function dressRealAvatar(av: RealAvatarLike, items: ClothItem[], pr
     const collarH = (g.hps - g.top) * m;
     const turtle = /터틀넥/.test(it.sub ?? '') || collarH > 0.045;
     notes.push(`${it.size ?? 'L'} · 가슴 ${garmentChest}cm(내 몸 ${Math.round(chestCm)}cm) · 총장 ${Math.round(garmentLen * 100)}cm · 소매 ${Math.round(dims.sleeve)}cm`);
+    if (!fit) fit = { garmentChestCm: garmentChest, topY, hemY };
 
     const pngRow = (y: number) => g.hps + ((topY - y) / Math.max(0.05, topY - hemY)) * (g.hem - g.hps);
     /** 원단 결 (거울 반복), 위치는 m 단위 */
@@ -1523,5 +1525,5 @@ export async function dressRealAvatar(av: RealAvatarLike, items: ClothItem[], pr
   const res = new Uint8Array(hb.length + out.byteLength);
   res.set(hb, 0);
   res.set(new Uint8Array(out.buffer), hb.length);
-  return { ply: res.buffer, notes, chestCm, genStart: keep };
+  return { ply: res.buffer, notes, chestCm, genStart: keep, fit };
 }
