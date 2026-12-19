@@ -69,7 +69,7 @@ function pick(choices: string[], wants: string[]) {
 }
 
 /** 서버의 입력 목록에 맞춰 값 채우기 */
-export function buildInputs(params: Param[], person: unknown, personEditor: unknown, garment: unknown, cat: 'tops' | 'bottoms' | 'one-pieces', onModel = false) {
+export function buildInputs(params: Param[], person: unknown, personEditor: unknown, garment: unknown, cat: 'tops' | 'bottoms' | 'one-pieces', onModel = false, masked = false) {
   const images = params.filter(isImage);
   // 옷 이미지: 이름에 garm/cloth/ref/garment, 아니면 두 번째 이미지
   const gIdx = images.findIndex((p) => /garm|cloth|ref|garment|vt_ref/.test(nameOf(p)));
@@ -91,6 +91,8 @@ export function buildInputs(params: Param[], person: unknown, personEditor: unkn
     if (/garment_des|description|prompt|garment des/.test(n)) return cat === 'tops' ? 'a shirt' : cat === 'bottoms' ? 'pants' : 'an outfit';
     // 참/거짓 값 (서버에 따라 'True'/'False' 글자로 받기도 함)
     const bool = (v: boolean) => (ch.length && !ch.every((c) => /^(true|false)$/i.test(c)) ? pick(ch, [String(v)]) ?? ch[0] : v);
+    // 마스크 모드: 원래 옷 자리를 가리고 새로 그림 → 헐렁한 원래 옷 속 몸을 날씬하게 짐작하지 않고 실제 체형대로 옷을 채움
+    if (masked && /segmentation/.test(n)) return bool(false);
     if (/is_checked_crop|crop/.test(n)) return bool(true); // 전신 사진 → 3:4 로 맞춰 자르고 다시 붙임
     if (/is_checked|auto.?mask|auto.?generated/.test(n)) return bool(true);
     if (/repaint|acceleration|randomize/.test(n)) return bool(false);
@@ -132,7 +134,7 @@ const HIDDEN: Record<string, { ep: string; inputs: (p: unknown, g: unknown) => u
 
 const quotaMsg = (m: string) => /quota|exceeded|gpu.*limit|zerogpu|too many|rate/i.test(m);
 
-async function runOne(mod: Mod, space: string, person: Blob, garmentIn: Blob | { cut: Blob; model?: Blob }, cat: 'tops' | 'bottoms' | 'one-pieces', token: string | undefined, onStatus: (s: string) => void, onEvent?: (space: string, ev: unknown) => void) {
+async function runOne(mod: Mod, space: string, person: Blob, garmentIn: Blob | { cut: Blob; model?: Blob }, cat: 'tops' | 'bottoms' | 'one-pieces', token: string | undefined, onStatus: (s: string) => void, onEvent?: (space: string, ev: unknown) => void, masked = false) {
   const nice = NICE[space] ?? space;
   onStatus(`${nice} 서버 연결 중`);
   const opt = token ? { hf_token: token } : {};
@@ -166,7 +168,7 @@ async function runOne(mod: Mod, space: string, person: Blob, garmentIn: Blob | {
     const pFile = mod.handle_file(person), gFile = mod.handle_file(onModel ? g.model! : g.cut);
     const editor = { background: pFile, layers: [], composite: null };
     let inputs: unknown[];
-    if (ep) inputs = buildInputs(api.named_endpoints[ep].parameters, pFile, editor, gFile, cat, onModel);
+    if (ep) inputs = buildInputs(api.named_endpoints[ep].parameters, pFile, editor, gFile, cat, onModel, masked);
     else if (HIDDEN[space]) { ep = HIDDEN[space].ep; inputs = HIDDEN[space].inputs(pFile, gFile); }
     else throw new Error(`${nice}: 입어보기 기능을 찾지 못함`);
     onEvent?.(space, { ep, inputs: inputs.map((x) => (x === pFile ? 'PERSON' : x === gFile ? 'GARMENT' : x === editor ? 'PERSON_EDITOR' : x)) });
@@ -228,7 +230,7 @@ export async function warmUp(category: TryOnCategory, token?: string) {
  * person: 내 전신 사진, garment: 옷 (배경 지운 옷 그림이면 흰 배경에 얹어서 보냄)
  * 성공하면 결과 사진(dataURL), 모두 실패하면 이유를 모아 에러
  */
-export async function tryOnHF(person: Blob, garment: Blob | { cut: Blob; model?: Blob }, category: TryOnCategory, opts: { token?: string; onStatus?: (s: string) => void; only?: string[]; onEvent?: (space: string, ev: unknown) => void } = {}) {
+export async function tryOnHF(person: Blob, garment: Blob | { cut: Blob; model?: Blob }, category: TryOnCategory, opts: { token?: string; onStatus?: (s: string) => void; only?: string[]; onEvent?: (space: string, ev: unknown) => void; masked?: boolean } = {}) {
   const cat = category === 'auto' ? 'one-pieces' : category;
   const onStatus = opts.onStatus ?? (() => {});
   const clients = await loadClients();
@@ -239,7 +241,7 @@ export async function tryOnHF(person: Blob, garment: Blob | { cut: Blob; model?:
       try {
         // '지금 바쁨' 이면 잠깐 기다렸다가 두 번 더
         for (let k = 0; ; k++) {
-          try { return await runOne(mod, space, person, garment, cat, opts.token, onStatus, opts.onEvent); } catch (e) {
+          try { return await runOne(mod, space, person, garment, cat, opts.token, onStatus, opts.onEvent, opts.masked); } catch (e) {
             const em = String((e as Error)?.message ?? e);
             if (k >= 2 || quotaMsg(em) || !/busy/i.test(em)) throw e;
             onStatus(`${NICE[space] ?? space} 서버가 바빠요 · 잠시 후 다시`);
