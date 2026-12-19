@@ -95,15 +95,155 @@ export function sizeShape(item: ClothItem, profile: Profile, chestCm: number, ga
   return { wf, dlM };
 }
 
+/** 체형 유지: AI는 헐렁한 원래 옷 속 몸을 날씬하게 짐작해 허리·배를 좁게 그림 → 몸통과 팔 사이에 흰 틈이 생김.
+ *  원래 아바타 사진에서 그 자리가 몸이었으면 몸통 옆선을 원래 몸 윤곽(팔에 가려졌으면 팔)까지 넓힘.
+ *  가운데 무늬는 그대로, 옆쪽만 늘리고 팔·바지는 건드리지 않음. 바뀐 게 없으면 null */
+function keepBody(A: Uint8ClampedArray, Rd: Uint8ClampedArray, w: number, h: number, neck: [number, number], span: number,
+  cxAt: (y: number) => number, hemAt: (x: number) => number, hemMax: number): { img: Uint8ClampedArray<ArrayBuffer>; torso: Uint8Array } | null {
+  const fgOf = (D: Uint8ClampedArray) => {
+    const f = new Uint8Array(w * h);
+    for (let k = 0; k < w * h; k++) { const r = D[k * 4], g = D[k * 4 + 1], b = D[k * 4 + 2]; f[k] = Math.min(r, g, b) > 236 && Math.max(r, g, b) - Math.min(r, g, b) < 14 ? 0 : 1; }
+    // 2x2 열기 (점 잡티 제거)
+    const e = new Uint8Array(w * h);
+    for (let y = 0; y < h - 1; y++) for (let x = 0; x < w - 1; x++) { const k = y * w + x; e[k] = f[k] & f[k + 1] & f[k + w] & f[k + w + 1]; }
+    const o = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const k = y * w + x; o[k] = e[k] | (x > 0 ? e[k - 1] : 0) | (y > 0 ? e[k - w] : 0) | (x > 0 && y > 0 ? e[k - w - 1] : 0); }
+    return o;
+  };
+  const fA = fgOf(A), fR = fgOf(Rd);
+  const crun = (f: Uint8Array, y: number, c0: number): [number, number] | null => {
+    const c = Math.round(c0); if (c < 0 || c >= w || !f[y * w + c]) return null;
+    let l = c, r = c; while (l > 0 && f[y * w + l - 1]) l--; while (r < w - 1 && f[y * w + r + 1]) r++;
+    return [l, r];
+  };
+  const yA = Math.max(1, Math.round(neck[1] + 0.15 * span)), yB = Math.min(h - 2, Math.round(hemMax + 0.1 * span));
+  const maxg = 0.35 * span;
+  const need = [new Float32Array(h), new Float32Array(h)], edge = [new Float32Array(h).fill(NaN), new Float32Array(h).fill(NaN)];
+  for (let y = yA; y <= yB; y++) {
+    const ra = crun(fA, y, cxAt(y)), rr = crun(fR, y, cxAt(y));
+    if (!ra || !rr) continue;
+    for (let s = 0; s < 2; s++) {
+      const e0 = ra[s], st = s === 0 ? -1 : 1;
+      let g = e0 + st;
+      while (g > 0 && g < w - 1 && !fA[y * w + g] && Math.abs(g - e0) <= maxg) g += st;
+      // 틈 너머에 팔이 보이는 줄만 (어깨 쪽 원래 옷 소매 등은 무시)
+      if (!(fA[y * w + g] && Math.abs(g - e0) <= maxg)) continue;
+      let tgt = rr[s];                               // 원래 아바타 몸통 가장자리
+      if ((tgt - g) * st >= 0) tgt = g;              // 원래 몸이 팔에 가려졌으면 팔까지만
+      const n = (e0 - tgt) * (s === 0 ? 1 : -1);
+      if (n < 2) continue;
+      const lo = Math.min(e0, tgt), hi = Math.max(e0, tgt);
+      let hm = -Infinity; for (let x = lo; x <= hi; x++) hm = Math.max(hm, hemAt(x));
+      if (y >= hm) continue;
+      need[s][y] = Math.min(n, maxg); edge[s][y] = e0;
+    }
+  }
+  const gauss = (v: Float32Array, sg: number) => {
+    const R = Math.ceil(sg * 3), o = new Float32Array(v.length);
+    for (let i = 0; i < v.length; i++) { let a = 0, ws = 0; for (let q = -R; q <= R; q++) { const g = Math.exp(-(q * q) / (2 * sg * sg)); a += v[Math.min(v.length - 1, Math.max(0, i + q))] * g; ws += g; } o[i] = a / ws; }
+    return o;
+  };
+  const win = (v: Float32Array, r: number, mx: boolean) => {
+    const o = new Float32Array(v.length);
+    for (let i = 0; i < v.length; i++) { let a = mx ? -Infinity : Infinity; for (let q = -r; q <= r; q++) { const u = v[Math.min(v.length - 1, Math.max(0, i + q))]; a = mx ? Math.max(a, u) : Math.min(a, u); } o[i] = a; }
+    return o;
+  };
+  const mx = new Float32Array(w * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) mx[y * w + x] = x;
+  const zone = new Uint8Array(w * h);
+  const torso = new Uint8Array(w * h);   // 몸통으로 확정한 곳 (밑단 옮길 때 팔로 오인하지 않게)
+  let any = false;
+  for (let s = 0; s < 2; s++) {
+    const rows: number[] = []; for (let y = 0; y < h; y++) if (need[s][y] > 0) rows.push(y);
+    if (rows.length < 6) continue;
+    // 옆선 위치: 잰 줄 사이는 이어서 매끄럽게
+    const ei = new Float32Array(h); let pi = -1;
+    for (let y = 0; y < h; y++) {
+      if (!isNaN(edge[s][y])) { pi = y; ei[y] = edge[s][y]; continue; }
+      let ni = y + 1; while (ni < h && isNaN(edge[s][ni])) ni++;
+      ei[y] = pi < 0 ? edge[s][rows[0]] : ni >= h ? edge[s][pi] : edge[s][pi] + (edge[s][ni] - edge[s][pi]) * (y - pi) / (ni - pi);
+    }
+    const es = gauss(ei, 3);
+    const v = gauss(win(win(need[s], 7, true), 7, false), 5);
+    const r0 = rows[0], r1 = rows[rows.length - 1], ramp = Math.max(1, Math.round(0.12 * span)), tail = Math.round(hemMax + 2), fade = Math.max(1, 0.06 * span);
+    for (let y = 0; y < h; y++) {
+      const t = y < r0 - ramp ? 0 : y < r0 ? (y - (r0 - ramp)) / ramp : y <= r1 ? 1 : y < tail ? Math.max(0, 1 - (y - r1) / fade) : 0;
+      const vy = (v[y] + 3) * t;                     // 팔 밑으로 3px 더
+      if (vy < 0.5) continue;
+      any = true;
+      const e = es[y], wz = Math.abs(cxAt(y) - e) * 2 * 0.45;   // 가운데 쪽 무늬는 그대로
+      const cut = isNaN(edge[s][y]) ? e : edge[s][y];
+      if (s === 0) {
+        const k = e + wz, ne = e - vy;
+        for (let x = Math.max(0, Math.ceil(ne)); x < Math.min(w, k); x++) {
+          const i = y * w + x;
+          mx[i] = (e + 2) + (x - ne) * (k - e - 2) / (k - ne);   // 옆선의 흐린 테두리 픽셀은 건너뜀
+          if (x >= Math.min(cut, e) || !fA[i]) zone[i] = 1;
+        }
+        for (let x = Math.max(0, Math.ceil(Math.min(cut, e))); x <= Math.min(w - 1, cxAt(y)); x++) torso[y * w + x] = 1;
+      } else {
+        const k = e - wz, ne = e + vy;
+        for (let x = Math.max(0, Math.floor(k) + 1); x <= Math.min(w - 1, ne); x++) {
+          const i = y * w + x;
+          mx[i] = k + (x - k) * (e - 2 - k) / (ne - k);
+          if (x <= Math.max(cut, e) || !fA[i]) zone[i] = 1;
+        }
+        for (let x = Math.max(0, Math.ceil(cxAt(y))); x <= Math.min(w - 1, Math.max(cut, e)); x++) torso[y * w + x] = 1;
+      }
+    }
+  }
+  if (!any) return null;
+  // 늘린 판 (가로로만)
+  const Iw = new Uint8ClampedArray(A);
+  for (let k = 0; k < w * h; k++) {
+    const x = k % w; if (mx[k] === x) continue;
+    const y = (k - x) / w, sx = Math.min(w - 1, Math.max(0, mx[k])), x0 = Math.floor(sx), x1 = Math.min(w - 1, x0 + 1), f = sx - x0;
+    for (let ch = 0; ch < 3; ch++) Iw[k * 4 + ch] = A[(y * w + x0) * 4 + ch] * (1 - f) + A[(y * w + x1) * 4 + ch] * f;
+  }
+  // 채울 곳: 옆쪽 구역 중 옷(밑단 위) 부분 — 원래 흰 틈이었거나 원래도 옷이던 곳. 팔·바지는 그대로
+  const fill = new Uint8Array(w * h);
+  for (let k = 0; k < w * h; k++) {
+    if (!zone[k]) continue;
+    const x = k % w, y = (k - x) / w;
+    if (y < hemAt(mx[k]) && (y < hemAt(x) || !fA[k])) fill[k] = 1;
+  }
+  // 팔 안쪽 가장자리의 밝은 테두리(흰 배경과 섞인 픽셀)도 몸통으로
+  const M = new Float32Array(w * h);
+  for (let k = 0; k < w * h; k++) {
+    if (fill[k]) { M[k] = 1; torso[k] = 1; continue; }
+    if (!fA[k] || mx[k] === k % w) continue;
+    const x = k % w, y = (k - x) / w;
+    if (y >= hemAt(mx[k])) continue;
+    let near = false;
+    for (let dy = -2; dy <= 2 && !near; dy++) for (let dx = -2; dx <= 2; dx++) {
+      const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+      const q = yy * w + xx; if (fill[q] && !fA[q]) { near = true; break; }
+    }
+    if (near && (A[k * 4] + A[k * 4 + 1] + A[k * 4 + 2]) / 3 > (Iw[k * 4] + Iw[k * 4 + 1] + Iw[k * 4 + 2]) / 3 + 12) M[k] = 1;
+  }
+  // 경계 살짝 부드럽게 (3x3)
+  const out = new Uint8ClampedArray(A);
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const k = y * w + x;
+    const a = (4 * M[k] + 2 * (M[k - 1] + M[k + 1] + M[k - w] + M[k + w]) + M[k - w - 1] + M[k - w + 1] + M[k + w - 1] + M[k + w + 1]) / 16;
+    if (a <= 0) continue;
+    torso[k] = 1;                                    // 섞인 테두리 픽셀도 몸통 (밑단 옮길 때 흰 선이 남지 않게)
+    for (let ch = 0; ch < 3; ch++) out[k * 4 + ch] = Iw[k * 4 + ch] * a + A[k * 4 + ch] * (1 - a);
+  }
+  // 밑단 아래(바지·손)는 몸통 표시 안 함
+  for (let k = 0; k < w * h; k++) if (torso[k]) { const x = k % w, y = (k - x) / w; if (y > Math.max(hemAt(x), hemAt(mx[k])) + 0.04 * span) torso[k] = 0; }
+  return { img: out, torso };
+}
+
 /**
  * 사이즈만큼 옷을 자연스럽게 키우거나 줄이기 (AI는 어떤 사이즈든 옷을 몸에 딱 맞게 그림)
+ *  0) 체형 유지: AI가 좁힌 허리·배를 원래 아바타(rawSrc) 몸 윤곽만큼 되돌림 (keepBody)
  *  1) 옷 높이(가슴~밑단) 줄을 몸 중심선에서 가로로 넓힘 → 몸통·소매가 같이 넉넉해짐 (몸은 줄이지 않음)
  *  2) 밑단: 큰 사이즈는 옷 아래쪽을 늘려 내리고(바지를 가림), 작은 사이즈는 올림(바지 윗부분이 드러남)
  *  팔·손은 맨 위에 그대로. 옷과 바지 색이 비슷해 밑단을 못 찾으면 넓히기만
  */
-async function sizeFit(src: string, c: Cam, av: RealAvatarLike, wf: number, dlM: number, hemGuessY: number): Promise<string> {
+async function sizeFit(src: string, c: Cam, av: RealAvatarLike, wf: number, dlM: number, hemGuessY: number, rawSrc?: string): Promise<string> {
   const j = av.joints;
-  if (!j || (wf < 1.005 && Math.abs(dlM) < 0.005)) return src;
+  if (!j || (!rawSrc && wf < 1.005 && Math.abs(dlM) < 0.005)) return src;
   const img = await loadImg(src);
   const w = img.width, h = img.height;
   const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
@@ -216,6 +356,22 @@ async function sizeFit(src: string, c: Cam, av: RealAvatarLike, wf: number, dlM:
   }
   const hem0 = hemS ? median(Array.from(hemS.subarray(hx0, hx1 + 1))) : P([sh3[0], hemGuessY, sh3[2]])[1];
 
+  // --- 0) 체형 유지: AI가 좁힌 허리·배를 원래 아바타 몸 윤곽만큼 되돌림 ---
+  let kept = false, torsoM: Uint8Array | null = null;
+  if (rawSrc) {
+    const rimg = await loadImg(rawSrc);
+    const rc = document.createElement('canvas'); rc.width = w; rc.height = h;
+    const rctx = rc.getContext('2d', { willReadFrequently: true })!;
+    rctx.fillStyle = '#fff'; rctx.fillRect(0, 0, w, h); rctx.drawImage(rimg, 0, 0, w, h);
+    const Rd = rctx.getImageData(0, 0, w, h).data;
+    const hemFlat = Math.min(hem0, hip[1] + 0.1 * span);
+    const hemAt = hemS ? (x: number) => hemS![Math.min(w - 1, Math.max(0, Math.round(x)))] : () => hemFlat;
+    let hemMax = hemFlat; if (hemS) { hemMax = -Infinity; for (let x = hx0; x <= hx1; x++) hemMax = Math.max(hemMax, hemS[x]); }
+    const kb = keepBody(A, Rd, w, h, neck, span, cxAt, hemAt, hemMax);
+    if (kb) { ctx.putImageData(new ImageData(kb.img, w, h), 0, 0); kept = true; torsoM = kb.torso; }
+  }
+  if (!kept && wf < 1.005 && Math.abs(dlM) < 0.005) return src;
+
   // --- 1) 가로 넓히기 (줄마다) ---
   const srow = new Float32Array(h);
   for (let y = 0; y < h; y++) srow[y] = 1 + (wf - 1) * sm(neck[1] + 0.12 * span, neck[1] + 0.45 * span, y) * (1 - sm(hem0, hem0 + 0.15 * span, y));
@@ -236,6 +392,15 @@ async function sizeFit(src: string, c: Cam, av: RealAvatarLike, wf: number, dlM:
   const Jd = octx.getImageData(0, 0, w, h); const J = Jd.data;
   const mv = (p: [number, number]): [number, number] => { const y = Math.min(h - 1, Math.max(0, Math.round(p[1]))), c0 = cxAt(p[1]); return [c0 + (p[0] - c0) * srow[y], p[1]]; };
   const arm = armMask(J, mv, wf);
+  // 체형 유지로 넓힌 몸통은 팔 뼈대 근처라도 몸통 (같이 옮겨야 밑단·주름이 끊기지 않음)
+  if (torsoM) for (let y = 0; y < h; y++) {
+    const cx = cxAt(y), s = srow[y];
+    for (let x = 0; x < w; x++) {
+      const k = y * w + x; if (!arm[k]) continue;
+      const xs = Math.round(cx + (x - cx) / s);
+      if (xs >= 0 && xs < w && torsoM[y * w + xs]) arm[k] = 0;
+    }
+  }
   // 팔 자리는 같은 줄의 가장 가까운 팔 아닌 픽셀로 채운 판 (옮길 때 팔 잔상이 안 생기게)
   const Jn = new Uint8ClampedArray(J);
   for (let y = 0; y < h; y++) {
@@ -305,7 +470,7 @@ export async function aiDressRealAvatar(
   for (let k = 0; k < views.length; k++) {
     say(`AI가 옷 입히는 중 (${views[k].name} ${k + 1}/${views.length})`);
     const raw = await opts.tryOnFn(people[k], views[k].name);
-    const one = await sizeFit(raw, cams[k], av, shape.wf, shape.dlM, base.fit?.hemY ?? 0).catch(() => raw);
+    const one = await sizeFit(raw, cams[k], av, shape.wf, shape.dlM, base.fit?.hemY ?? 0, people[k]).catch(() => raw);
     ai.push(one);
     opts.onView?.(views[k].name, one, people[k]);
   }
