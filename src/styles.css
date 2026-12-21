@@ -345,3 +345,14 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
 .ai-me img, .ai-me-empty { width: 54px; height: 72px; object-fit: cover; border-radius: 8px; background: #fff2; display: flex; align-items: center; justify-content: center; font-size: 26px; flex: none; }
 .ai-me > div { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; }
 .ai-me-btn { cursor: pointer; padding: 5px 12px; font-size: 12px; margin-top: 2px; background: #c4a5ff33; border: 1px solid #c4a5ff88; border-radius: 999px; }
+/* 정밀 피팅 결과 */
+.fit-card { display: flex; flex-direction: column; gap: 10px; background: var(--surface); border-radius: var(--radius); padding: 12px; margin: 10px 0; }
+.fit-card.fit-empty { flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; }
+.fit-card.fit-empty .file-btn { flex: none; }
+.fit-head { display: flex; flex-direction: column; gap: 4px; }
+.fit-row { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line, #8883); }
+.fit-row-head { display: flex; align-items: center; gap: 10px; }
+.fit-garm { width: 48px; height: 48px; object-fit: contain; border-radius: 10px; background: #fff; flex: none; }
+.fit-info { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.fit-viewer-title { display: flex; flex-direction: column; align-items: center; gap: 2px; color: #fff; text-align: center; }
+.fit-hint { text-align: center; color: #ccc; margin: 0; }
