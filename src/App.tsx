@@ -13,7 +13,7 @@ import { cropBodyPly, cropSplatPly } from './lib/splatImport';
 import type { TryOnConfig } from './lib/tryon';
 import { wearKind } from './lib/garmentWear';
 import { exportAvatarFile, importAvatarFile } from './lib/avatarFile';
-import { fitSummary, isFitZip, mergeFits, parseFitZip, readZip, type FitResult } from './lib/fitFile';
+import { fitPicks, fitSet, fitSummary, isFitZip, mergeFits, parseFitZip, pickLabel, readZip, type BodyMeasure, type FitPick, type FitResult } from './lib/fitFile';
 import { inAppTrainingProblem, loadBrush, trainInApp, type TrainProgress } from './lib/brushTrainer';
 import BodyScan, { type BodyFrame } from './components/BodyScan';
 import { bodyCropMeta, buildBodyDataset, processBodyScan, type BodyScanData } from './lib/bodyScan';
@@ -85,6 +85,9 @@ export default function App() {
   const [fits, setFits] = useState<FitResult[]>([]);
   const [fitView, setFitView] = useState<[string, number] | null>(null);
   const fitSwipe = useRef<number | null>(null);
+  /** 줄자·자·각도기로 구간별로 잰 몸 치수 (정밀 피팅 파일에 같이 들어옴) */
+  const [bodyMeasure, setBodyMeasure] = useState<BodyMeasure | null>(null);
+  const [measureView, setMeasureView] = useState(false);
   const [aiBusy, setAiBusy] = useState<string | null>(null);
   const [aiOn, setAiOn] = useState(true);
   const serverReady = !!(server.url && server.key && server.consent);
@@ -165,6 +168,8 @@ export default function App() {
   useEffect(() => { if (loaded) dbSet('aiWear', aiWear); }, [aiWear, loaded]);
   useEffect(() => { dbGet<FitResult[]>('fits').then((v) => { if (v?.length) setFits(v); }).catch(() => {}); }, []);
   useEffect(() => { if (loaded) dbSet('fits', fits); }, [fits, loaded]);
+  useEffect(() => { dbGet<BodyMeasure>('bodyMeasure').then((v) => { if (v) setBodyMeasure(v); }).catch(() => {}); }, []);
+  useEffect(() => { if (loaded) dbSet('bodyMeasure', bodyMeasure); }, [bodyMeasure, loaded]);
   // 내 전신 사진 기본값: 전신 스캔의 정면 프레임 → 전신 사진
   const defaultMyPhoto = (() => {
     if (bodyScan?.frames.length) {
@@ -477,9 +482,14 @@ export default function App() {
     const zf = await readZip(f);
     if (zf && isFitZip(zf)) {
       try {
-        const got = parseFitZip(zf);
+        const { fits: got, body } = parseFitZip(zf);
         const m = mergeFits(fits, got, closet);
         setFits(m.fits); setCloset(m.closet);
+        if (body) {
+          setBodyMeasure(body);
+          // 잰 치수를 내 프로필에 넣어 사이즈 추천·기본 아바타가 이 값을 쓰게 (머리둘레 등 직접 넣은 값은 그대로)
+          setProfile((p) => ({ ...p, measure: { ...p.measure, ...body.profile } }));
+        }
         setTab('avatar');
         if (got[0]) setFitView([got[0].id, 0]);
       } catch (err) {
@@ -575,7 +585,15 @@ export default function App() {
   const wornTops = wornItems.filter((c) => ['top', 'outer', 'dress', 'set'].includes(c.category));
   const wearKey = wornTops.map((w) => `${w.id}:${w.size ?? ''}:${w.sub ?? ''}`).join(',');
   const aiPly = realAvatar && aiOn && aiWear && wornTops.length && aiWear.key === wearKey ? aiWear.ply : null;
-  const setItemSize = (id: string, size: ClothSize) => setCloset(closet.map((c) => (c.id === id ? { ...c, size } : c)));
+  const setItemSize = (id: string, size: ClothSize) => {
+    setCloset(closet.map((c) => (c.id === id ? { ...c, size } : c)));
+    // 이 옷의 정밀 피팅 사진도 그 사이즈로 (사이즈별 결과가 있을 때)
+    setFits((fs) => fs.map((f) => (f.itemId === id && f.sizes?.[size] ? { ...f, pick: size } : f)));
+  };
+  const pickFit = (f: FitResult, p: FitPick) => {
+    if (p !== 'custom' && f.itemId) setItemSize(f.itemId, p);
+    else setFits((fs) => fs.map((x) => (x.id === f.id ? { ...x, pick: p } : x)));
+  };
   const pickMyPhoto = async (f?: File) => {
     if (!f) return;
     const url = await new Promise<string>((res) => { const fr = new FileReader(); fr.onload = () => res(fr.result as string); fr.readAsDataURL(f); });
@@ -638,11 +656,26 @@ export default function App() {
   );
   // ---------- 정밀 피팅 (내 체형 맞춤 옷본 → 천 시뮬레이션 → 실사 다듬기, 무거운 계산은 옷마다 한 번만 하고 앱은 보기만) ----------
   const fitCur = fitView ? fits.find((f) => f.id === fitView[0]) : undefined;
+  const fitCurSet = fitCur && fitSet(fitCur);
   const fitStep = (d: number) => setFitView((v) => {
     const f = v && fits.find((x) => x.id === v[0]);
-    return f && v ? [v[0], (v[1] + d + f.photos.length) % f.photos.length] : v;
+    const n = f ? fitSet(f).photos.length : 0;
+    return f && v && n ? [v[0], (v[1] + d + n) % n] : v;
   });
-  const fitViewer = fitCur && fitView && fitCur.photos[fitView[1]] && (
+  const sizeChips = (f: FitResult, cls = '') => {
+    const picks = fitPicks(f, CLOTH_SIZES);
+    if (picks.length < 2) return null;
+    return (
+      <div className={`fit-sizes ${cls}`}>
+        {picks.map((p) => (
+          <button key={p} className={`chip ${(f.pick ?? 'custom') === p ? 'on' : ''}`} onClick={(e) => { e.stopPropagation(); pickFit(f, p); }}>
+            {pickLabel(p)}{p === f.size ? '★' : ''}
+          </button>
+        ))}
+      </div>
+    );
+  };
+  const fitViewer = fitCur && fitCurSet && fitView && fitCurSet.photos[fitView[1] % fitCurSet.photos.length] && (
     <div className="ai-viewer" onClick={() => setFitView(null)}>
       <div
         className="ai-viewer-in"
@@ -656,19 +689,23 @@ export default function App() {
         }}
       >
         <img
-          src={fitCur.photos[fitView[1]].ai}
-          alt={fitCur.photos[fitView[1]].name}
+          src={fitCurSet.photos[fitView[1] % fitCurSet.photos.length].ai}
+          alt={fitCurSet.photos[fitView[1] % fitCurSet.photos.length].name}
           onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); fitStep(e.clientX - r.left > r.width / 2 ? 1 : -1); }}
         />
-        <div className="fit-viewer-title"><b>{fitCur.name}</b><span className="muted small">{fitSummary(fitCur)}</span></div>
+        <div className="fit-viewer-title">
+          <b>{fitCur.name} · {pickLabel(fitCur.pick ?? 'custom')}</b>
+          <span className="muted small">{fitSummary(fitCurSet)}</span>
+        </div>
+        {sizeChips(fitCur, 'dark')}
         <div className="row-btns">
-          {fitCur.photos.map((ph, i) => <button key={i} className={`chip ${i === fitView[1] ? 'on' : ''}`} onClick={() => setFitView([fitCur.id, i])}>{ph.name}</button>)}
+          {fitCurSet.photos.map((ph, i) => <button key={i} className={`chip ${i === fitView[1] % fitCurSet.photos.length ? 'on' : ''}`} onClick={() => setFitView([fitCur.id, i])}>{ph.name}</button>)}
         </div>
         <div className="row-btns">
-          <a className="chip" href={fitCur.photos[fitView[1]].ai} download={`fitme-fit-${fitCur.id}-${fitView[1] + 1}.jpg`}>사진 저장</a>
+          <a className="chip" href={fitCurSet.photos[fitView[1] % fitCurSet.photos.length].ai} download={`fitme-fit-${fitCur.id}-${fitCur.pick ?? 'custom'}-${fitView[1] + 1}.jpg`}>사진 저장</a>
           <button className="chip" onClick={() => setFitView(null)}>닫기</button>
         </div>
-        <p className="muted small fit-hint">사진을 좌우로 밀거나 눌러서 돌려 보세요</p>
+        <p className="muted small fit-hint">사진을 좌우로 밀거나 눌러서 돌려 보세요{fitCur.sizes ? ' · 사이즈를 누르면 그 사이즈 옷으로 바뀌어요' : ''}</p>
       </div>
     </div>
   );
@@ -679,24 +716,28 @@ export default function App() {
         <b>📐 정밀 피팅 · 내 체형 맞춤</b>
         <span className="muted small">내 몸 둘레에 여유를 더해 옷본을 만들고, 천을 입혀 늘어짐까지 계산한 뒤 실사로 다듬은 사진이에요. 몸은 그대로, 옷만 맞췄어요.</span>
       </div>
-      {fits.map((f) => (
-        <div key={f.id} className="fit-row">
-          <div className="fit-row-head">
-            <img className="fit-garm" src={f.garment} alt="" />
-            <div className="fit-info">
-              <b>{f.name}</b>
-              <span className="muted small">{fitSummary(f)}</span>
-              {f.note && <span className="muted small">{f.note}</span>}
+      {fits.map((f) => {
+        const fs = fitSet(f);
+        return (
+          <div key={f.id} className="fit-row">
+            <div className="fit-row-head">
+              <img className="fit-garm" src={f.garment} alt="" />
+              <div className="fit-info">
+                <b>{f.name}{f.sizes ? ` · ${pickLabel(f.pick ?? 'custom')}` : ''}</b>
+                <span className="muted small">{fitSummary(fs)}</span>
+                {fs.note && <span className="muted small">{fs.note}</span>}
+              </div>
+              <button className="chip" onClick={() => { if (window.confirm(`'${f.name}' 피팅 사진을 지울까요?`)) setFits(fits.filter((x) => x.id !== f.id)); }}>지우기</button>
             </div>
-            <button className="chip" onClick={() => { if (window.confirm(`'${f.name}' 피팅 사진을 지울까요?`)) setFits(fits.filter((x) => x.id !== f.id)); }}>지우기</button>
+            {sizeChips(f)}
+            <div className="ai-thumbs">
+              {fs.photos.map((ph, i) => (
+                <button key={i} className="ai-thumb" onClick={() => setFitView([f.id, i])}><img src={ph.ai} alt={ph.name} /><span>{ph.name}</span></button>
+              ))}
+            </div>
           </div>
-          <div className="ai-thumbs">
-            {f.photos.map((ph, i) => (
-              <button key={i} className="ai-thumb" onClick={() => setFitView([f.id, i])}><img src={ph.ai} alt={ph.name} /><span>{ph.name}</span></button>
-            ))}
-          </div>
-        </div>
-      ))}
+        );
+      })}
       <label className="ghost small file-btn">📥 피팅 결과 파일 더 넣기{fitFileInput}</label>
     </section>
   ) : (
@@ -704,6 +745,30 @@ export default function App() {
       <span className="muted small">📐 정밀 피팅 결과 파일(fitme-fit.zip)을 받았다면 여기서 넣어 주세요. 이 기기에만 저장돼요.</span>
       <label className="ghost small file-btn">📥 넣기{fitFileInput}</label>
     </section>
+  );
+  const measureCard = bodyMeasure && (
+    <section className="fit-card measure-card">
+      <div className="fit-head">
+        <b>📏 내 몸 치수 (정밀 측정)</b>
+        <span className="muted small">3D 몸 모델을 가상 줄자(둘레 1cm 간격)·자(길이)·각도기(어깨 기울기·팔 각도)로 구간별로 잰 값이에요. 사이즈 추천에 이 값을 써요.</span>
+      </div>
+      <div className="measure-grid">
+        {bodyMeasure.values.map((v) => <div key={v.key}><span>{v.label}</span><b>{v.cm.toFixed(1)}cm</b></div>)}
+        {bodyMeasure.angles.map((a) => <div key={a.label}><span>{a.label}</span><b>{Math.round(a.deg)}°</b></div>)}
+      </div>
+      {bodyMeasure.sheet && <button className="ghost small" onClick={() => setMeasureView(true)}>측정 그림 보기</button>}
+    </section>
+  );
+  const measureViewer = measureView && bodyMeasure?.sheet && (
+    <div className="ai-viewer" onClick={() => setMeasureView(false)}>
+      <div className="ai-viewer-in" onClick={(e) => e.stopPropagation()}>
+        <img src={bodyMeasure.sheet} alt="몸 치수 측정 그림" />
+        <div className="row-btns">
+          <a className="chip" href={bodyMeasure.sheet} download="fitme-measure.jpg">그림 저장</a>
+          <button className="chip" onClick={() => setMeasureView(false)}>닫기</button>
+        </div>
+      </div>
+    </div>
   );
   const wornFit = wornTops.length === 1 ? fits.find((f) => f.itemId === wornTops[0].id) : undefined;
   const wearPanel = realAvatar && showSplat && wornTops.length > 0 && (
@@ -725,9 +790,9 @@ export default function App() {
       })}
       {wornFit && (
         <div className="ai-photos">
-          <b>📐 정밀 피팅 사진 (내 체형 맞춤)</b>
+          <b>📐 정밀 피팅 사진 · {pickLabel(wornFit.pick ?? 'custom')} (내 체형에 입힌 모습)</b>
           <div className="ai-thumbs">
-            {wornFit.photos.map((ph, i) => (
+            {fitSet(wornFit).photos.map((ph, i) => (
               <button key={i} className="ai-thumb" onClick={() => setFitView([wornFit.id, i])}><img src={ph.ai} alt={ph.name} /><span>{ph.name}</span></button>
             ))}
           </div>
@@ -815,6 +880,8 @@ export default function App() {
             {aiViewer}
             {fitCard}
             {fitViewer}
+            {measureCard}
+            {measureViewer}
             {real360Card}
 
             {stepsDone < 3 && !realAvatar ? (

@@ -38,20 +38,23 @@ export function garmentDims(size: ClothSize | undefined, gender: Profile['gender
   return { chest: t.chest[i], shoulder: t.shoulder[i], length: t.length[i], sleeve: t.sleeve[i], waist: t.waist[i], inseam: t.inseam[i] };
 }
 
-/** 내 몸 둘레 (직접 입력 > 3D 아바타에서 잰 값 > 키·몸무게로 추정) */
+/** 내 몸 둘레 (직접 입력 > 3D 아바타에서 잰 값 > 키·몸무게로 추정)
+ *  top = 상의가 지나가는 몸통에서 가장 넓은 둘레 (잰 값이 있으면 가슴·허리·엉덩이 중 최대 — 배가 나온 체형은 가슴보다 배·엉덩이가 품을 정함) */
 export function bodyGirth(p: Profile, measured?: { chest?: number; waist?: number }) {
   const bmi = p.weightKg / (p.heightCm / 100) ** 2;
   const est = p.gender === 'male' ? { chest: 2.1 * bmi + 44, waist: 2.4 * bmi + 18 } : { chest: 2.2 * bmi + 42, waist: 2.7 * bmi + 20 };
-  return {
-    chest: p.measure?.chest ?? measured?.chest ?? est.chest,
-    waist: p.measure?.waist ?? measured?.waist ?? est.waist,
-  };
+  const chest = p.measure?.chest ?? measured?.chest ?? est.chest;
+  const waist = p.measure?.waist ?? measured?.waist ?? est.waist;
+  const m = p.measure ?? {};
+  const top = Math.max(chest, m.waist ?? 0, m.hip ?? 0);
+  return { chest, waist, top, topBy: (top === chest ? 'chest' : 'max') as 'chest' | 'max' };
 }
 
 export function recommendSize(p: Profile, kind: 'top' | 'bottom', measured?: { chest?: number; waist?: number }): ClothSize {
   const t = TABLE[p.gender];
   const g = bodyGirth(p, measured);
-  const v = kind === 'bottom' ? g.waist : g.chest;
+  // 표준표의 '몸 둘레'는 옷 둘레 - 10cm (상의) → 가장 넓은 둘레 + 여유 10cm 에 가장 가까운 옷
+  const v = kind === 'bottom' ? g.waist : g.top;
   const ref = kind === 'bottom' ? t.bodyWaist : t.bodyChest;
   let best = 0;
   for (let i = 0; i < ref.length; i++) if (Math.abs(ref[i] - v) < Math.abs(ref[best] - v)) best = i;
@@ -72,10 +75,11 @@ export function fitInfo(cat: ClothCategory, size: ClothSize | undefined, p: Prof
   const s = size ?? recommendSize(p, kind, measured);
   const d = garmentDims(s, p.gender);
   const g = bodyGirth(p, measured);
-  const ease = kind === 'bottom' ? d.waist - g.waist : d.chest - g.chest;
+  const ease = kind === 'bottom' ? d.waist - g.waist : d.chest - g.top;
+  const part = g.topBy === 'chest' ? '가슴' : '품';
   const r = Math.round(ease);
   const [label, tone]: [string, FitInfo['tone']] = kind === 'bottom'
     ? ease < 0 ? [`허리가 ${-r}cm 작아요 · 끼어요`, 'tight'] : ease < 6 ? [`허리 여유 ${r}cm · 잘 맞아요`, 'fit'] : ease < 12 ? [`허리 여유 ${r}cm · 넉넉해요`, 'loose'] : [`허리 여유 ${r}cm · 많이 커요`, 'over']
-    : ease < 3 ? [`가슴 여유 ${r}cm · 작아요(끼어요)`, 'tight'] : ease < 10 ? [`가슴 여유 ${r}cm · 딱 맞는 핏`, 'fit'] : ease < 18 ? [`가슴 여유 ${r}cm · 여유 있는 핏`, 'loose'] : [`가슴 여유 ${r}cm · 오버핏`, 'over'];
+    : ease < 3 ? [`${part} 여유 ${r}cm · 작아요(끼어요)`, 'tight'] : ease < 10 ? [`${part} 여유 ${r}cm · 딱 맞는 핏`, 'fit'] : ease < 18 ? [`${part} 여유 ${r}cm · 여유 있는 핏`, 'loose'] : [`${part} 여유 ${r}cm · 오버핏`, 'over'];
   return { size: s, recommended: recommendSize(p, kind, measured), ease, label, tone };
 }

@@ -356,3 +356,8 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
 .fit-info { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
 .fit-viewer-title { display: flex; flex-direction: column; align-items: center; gap: 2px; color: #fff; text-align: center; }
 .fit-hint { text-align: center; color: #ccc; margin: 0; }
+.fit-sizes { display: flex; flex-wrap: wrap; gap: 6px; }
+.fit-sizes.dark { justify-content: center; }
+.measure-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 12px; }
+.measure-grid div { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; border-bottom: 1px dashed var(--line, #8883); padding: 3px 0; }
+.measure-grid span { color: var(--muted, #aaa); min-width: 0; }
