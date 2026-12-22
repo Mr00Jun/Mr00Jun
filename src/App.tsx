@@ -90,6 +90,10 @@ export default function App() {
   const [measureView, setMeasureView] = useState(false);
   const [aiBusy, setAiBusy] = useState<string | null>(null);
   const [aiOn, setAiOn] = useState(true);
+  /** 옷을 입히면 실사 AI를 자동으로 한 번 시작 (즉석 3D는 미리보기일 뿐이라) */
+  const [aiErr, setAiErr] = useState<string | null>(null);
+  const autoAiRef = useRef<(() => void) | null>(null);
+  const autoTried = useRef(new Set<string>());
   const serverReady = !!(server.url && server.key && server.consent);
   const [gpuOnline, setGpuOnline] = useState(false);
   // 앱이 이미 열린 상태에서 Colab 연결 링크를 눌렀을 때
@@ -472,6 +476,9 @@ export default function App() {
     </div>
   );
 
+  // 입은 옷이 바뀌면(렌더가 끝난 뒤) 자동 실사 검사
+  useEffect(() => { autoAiRef.current?.(); }, [wearing, realAvatar, fits, loaded]);
+
   if (!loaded) return <div className="splash">FitMe</div>;
 
   // ---------- 내 아바타 파일 (다른 기기/PC에서 만든 결과 옮기기) ----------
@@ -604,10 +611,11 @@ export default function App() {
     c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
     setBody('front', c.toDataURL('image/jpeg', 0.92));
   };
-  const runAiWear = async () => {
+  const runAiWear = async (auto = false) => {
     if (!realAvatar || wornTops.length !== 1) return;
     const item = wornTops[0];
-    setAiBusy('준비 중');
+    setAiErr(null);
+    setAiBusy(auto ? '실사 AI 자동 시작 · 준비 중' : '준비 중');
     const live: { name: string; ai: string }[] = [];
     try {
       const { aiDressRealAvatar, hfTryOnView } = await import('./lib/aiWear');
@@ -633,7 +641,8 @@ export default function App() {
       setAiWear({ key: wearKey, ply: r.ply, front: r.views[0]?.ai, photos: live });
       setAiOn(true);
     } catch (e) {
-      alert(live.length ? `AI 실사 사진 ${live.length}장까지 만들었어요. 나머지는 실패했어요.\n${(e as Error).message}` : `AI로 입히기에 실패했어요.\n${(e as Error).message}`);
+      const m = live.length ? `AI 실사 사진 ${live.length}장까지 만들었어요. 나머지는 실패했어요. ${(e as Error).message}` : `AI로 입히기에 실패했어요. ${(e as Error).message}`;
+      if (auto) setAiErr(m); else alert(m);
     } finally {
       setAiBusy(null);
     }
@@ -771,6 +780,14 @@ export default function App() {
     </div>
   );
   const wornFit = wornTops.length === 1 ? fits.find((f) => f.itemId === wornTops[0].id) : undefined;
+  autoAiRef.current = () => {
+    if (!realAvatar || wornTops.length !== 1 || aiBusy || wornFit) return;
+    if (aiWear && aiWear.key === wearKey) return;
+    const k = wornTops[0].id;
+    if (autoTried.current.has(k)) return;
+    autoTried.current.add(k);
+    void runAiWear(true);
+  };
   const wearPanel = realAvatar && showSplat && wornTops.length > 0 && (
     <section className="wear-panel card-like">
       {wornItems.filter((c) => !['shoes', 'acc'].includes(c.category)).map((c) => {
@@ -811,13 +828,14 @@ export default function App() {
       {aiWear && aiWear.key === wearKey ? (
         <div className="row-btns">
           {aiPhotos.length > 0 && <button className="chip on" onClick={() => setAiPhoto(0)}>✨ 실사 사진 크게 보기</button>}
-          <button className="chip" disabled={!!aiBusy} onClick={runAiWear}>{aiBusy ?? '다시 만들기'}</button>
+          <button className="chip" disabled={!!aiBusy} onClick={() => runAiWear()}>{aiBusy ?? '다시 만들기'}</button>
         </div>
       ) : (
-        <button className="primary ai-wear-btn" disabled={!!aiBusy || wornTops.length !== 1} onClick={runAiWear}>
-          {aiBusy ?? (wornTops.length === 1 ? '✨ 내 아바타에 실사로 입히기 (무료 AI · 1~3분)' : 'AI 입히기는 상의 한 벌씩 돼요')}
+        <button className="primary ai-wear-btn" disabled={!!aiBusy || wornTops.length !== 1} onClick={() => runAiWear()}>
+          {aiBusy ?? (wornTops.length === 1 ? (aiErr ? '✨ 실사로 다시 입히기 (무료 AI · 1~3분)' : '✨ 내 아바타에 실사로 입히기 (무료 AI · 1~3분)') : 'AI 입히기는 상의 한 벌씩 돼요')}
         </button>
       )}
+      {aiErr && <p className="muted small">⚠️ {aiErr} · 무료 AI 서버가 바쁠 때가 많아요. 잠시 뒤 위 버튼으로 다시 해 보세요.</p>}
       <div className="ai-me">
         {photos.body.front ? <img src={photos.body.front} alt="" /> : <span className="ai-me-empty">👤</span>}
         <div>
@@ -868,6 +886,9 @@ export default function App() {
                   </button>
                 ))}
                 {training && !training.done && !training.error && <span className="chip-status">내 얼굴 3D 만드는 중 · 점점 선명해져요</span>}
+                {realAvatar && showSplat && wornTops.length > 0 && !aiPly && (
+                  <span className="chip-status">⚡ 빠른 미리보기 (실사 아님){aiBusy ? ' · 실사 AI 만드는 중' : ''}</span>
+                )}
                 {(splatHead || bodySplat || realAvatar) && (
                   <button className={`chip-status toggle ${showSplat ? 'on' : ''}`} onClick={() => setShowSplat(!showSplat)}>
                     {showSplat ? (realAvatar ? '360° 실사' : '실사') : '기본'}

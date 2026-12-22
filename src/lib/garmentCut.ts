@@ -77,7 +77,7 @@ function morph(m: Uint8Array, W: number, H: number, k: number, dilate: boolean):
 const opening = (m: Uint8Array, W: number, H: number, k: number) => morph(morph(m, W, H, k, false), W, H, k, true);
 
 /** 테두리에서 이어진 배경색 영역 */
-function background(px: Uint8ClampedArray, W: number, H: number): { out: Uint8Array; col: [number, number, number] } {
+function background(px: Uint8ClampedArray, W: number, H: number): { out: Uint8Array; col: [number, number, number]; share: number } {
   // 배경색 = 테두리 픽셀 중 가장 흔한 색(24단계로 묶음)
   const cnt = new Map<number, [number, number, number, number]>();
   const add = (p: number) => {
@@ -111,11 +111,11 @@ function background(px: Uint8ClampedArray, W: number, H: number): { out: Uint8Ar
     if (y > 0) seed(q - W);
     if (y < H - 1) seed(q + W);
   }
-  return { out, col: [br, bg, bb] as [number, number, number] };
+  return { out, col: [br, bg, bb] as [number, number, number], share: top[0] / (2 * (W + H)) };
 }
 
 /** 옷 안에 갇힌 배경(팔과 몸 사이 틈)과 가장자리 배경색 테두리 지우기 */
-function removeEnclosedBg(px: Uint8ClampedArray, m: Uint8Array, W: number, H: number, col: [number, number, number]) {
+function removeEnclosedBg(px: Uint8ClampedArray, m: Uint8Array, W: number, H: number, col: [number, number, number], keep: Uint8Array | null = null) {
   const d2 = (p: number) => { const dr = px[p * 4] - col[0], dg = px[p * 4 + 1] - col[1], db = px[p * 4 + 2] - col[2]; return dr * dr + dg * dg + db * db; };
   let area = 0;
   for (let p = 0; p < W * H; p++) area += m[p];
@@ -135,6 +135,10 @@ function removeEnclosedBg(px: Uint8ClampedArray, m: Uint8Array, W: number, H: nu
         if (r >= 0 && m[r] && !seen[r] && d2(r) < T) { seen[r] = 1; stack[sp++] = r; }
       }
     }
+    // AI가 옷으로 본 덩어리(열린 셔츠 사이 흰 티 등)는 배경색과 같아도 남김
+    let kept = 0;
+    if (keep) for (const q of comp) kept += keep[q];
+    if (kept > comp.length * 0.5) continue;
     if (comp.length > area * 0.0008 && comp.length < area * 0.08) for (const q of comp) m[q] = 0;
   }
   // 가장자리 띠(3px): 옷 안쪽 색보다 배경색에 더 가까운 픽셀 = 배경이 번진 테두리 → 지움
@@ -161,10 +165,43 @@ function removeEnclosedBg(px: Uint8ClampedArray, m: Uint8Array, W: number, H: nu
   return m;
 }
 
+/** AI 마스크(저해상도)의 계단·번짐 윤곽을 사진의 실제 경계에 붙임: 경계 띠의 픽셀을 안쪽 옷 색·바깥 색 중 가까운 쪽으로 */
+function refineEdges(px: Uint8ClampedArray, m: Uint8Array, W: number, H: number, band: number) {
+  for (let it = 0; it < 2; it++) {
+    const inner = morph(m, W, H, band, false), outer = morph(m, W, H, band, true);
+    const set: number[] = [], clr: number[] = [];
+    const R = band * 2 + 2;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const p = y * W + x;
+      if (inner[p] || !outer[p]) continue;
+      let ri = 0, gi = 0, bi = 0, ci = 0, ro = 0, go = 0, bo = 0, co = 0;
+      for (let dy = -R; dy <= R; dy += 2) for (let dx = -R; dx <= R; dx += 2) {
+        const xx = x + dx, yy = y + dy;
+        if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
+        const q = yy * W + xx;
+        if (inner[q]) { ri += px[q * 4]; gi += px[q * 4 + 1]; bi += px[q * 4 + 2]; ci++; }
+        else if (!outer[q]) { ro += px[q * 4]; go += px[q * 4 + 1]; bo += px[q * 4 + 2]; co++; }
+      }
+      if (!ci || !co) continue;
+      const r = px[p * 4], g = px[p * 4 + 1], b = px[p * 4 + 2];
+      const di = (r - ri / ci) ** 2 + (g - gi / ci) ** 2 + (b - bi / ci) ** 2;
+      const dO = (r - ro / co) ** 2 + (g - go / co) ** 2 + (b - bo / co) ** 2;
+      // 안·밖 색이 비슷하면(구분 불가) AI 판단 유지
+      const sep = (ri / ci - ro / co) ** 2 + (gi / ci - go / co) ** 2 + (bi / ci - bo / co) ** 2;
+      if (sep < 20 * 20 * 3) continue;
+      if (di < dO * 0.8) set.push(p); else if (dO < di * 0.8) clr.push(p);
+    }
+    for (const p of set) m[p] = 1;
+    for (const p of clr) m[p] = 0;
+  }
+  return opening(m, W, H, 1);
+}
+
 /** 휴대폰 캡처의 검은 여백을 뺀 실제 사진 영역 [x0,y0,x1,y1] */
 function contentRect(px: Uint8ClampedArray, W: number, H: number): [number, number, number, number] {
   const lit = (p: number) => (px[p * 4] + px[p * 4 + 1] + px[p * 4 + 2]) / 3 > 24;
-  const rowOn = (y: number) => { let n = 0; for (let x = 0; x < W; x++) n += lit(y * W + x) ? 1 : 0; return n / W > 0.35; };
+  // 캡처 여백 = 거의 전부 검은 줄 (글자 정도만 밝음). 검은 옷이 넓게 찍힌 줄을 여백으로 착각하지 않게 기준을 낮게
+  const rowOn = (y: number) => { let n = 0; for (let x = 0; x < W; x++) n += lit(y * W + x) ? 1 : 0; return n / W > 0.12; };
   let best: [number, number] = [0, H], bestLen = 0, s = -1;
   for (let y = 0; y <= H; y++) {
     const on = y < H && rowOn(y);
@@ -176,7 +213,7 @@ function contentRect(px: Uint8ClampedArray, W: number, H: number): [number, numb
   for (let x = 0; x < W; x++) {
     let n = 0;
     for (let y = best[0]; y < best[1]; y++) n += lit(y * W + x) ? 1 : 0;
-    if (n / (best[1] - best[0]) > 0.35) { x0 = Math.min(x0, x); x1 = Math.max(x1, x + 1); }
+    if (n / (best[1] - best[0]) > 0.12) { x0 = Math.min(x0, x); x1 = Math.max(x1, x + 1); }
   }
   if (x1 - x0 < W * 0.3) { x0 = 0; x1 = W; }
   return [x0, best[0], x1, best[1]];
@@ -283,6 +320,45 @@ function removeThinBright(px: Uint8ClampedArray, m: Uint8Array, W: number, H: nu
   return n;
 }
 
+/** 사진 아래로 이어진 바지 색(맨 아래 줄 가운데)을 찾아, 아래쪽 25% 에서 옷 색보다 바지 색에 가까운 픽셀을 지움 */
+function removePantsByColor(px: Uint8ClampedArray, m: Uint8Array, W: number, H: number): number {
+  let y0 = H, y1 = -1;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (m[y * W + x]) { if (y < y0) y0 = y; y1 = y; break; }
+  if (y1 < 0 || y1 < H - 4) return 0;                    // 바지가 사진 아래로 잘려 나간 경우만
+  const gh = y1 - y0;
+  const med = (v: number[]) => { v.sort((a, b) => a - b); return v[v.length >> 1]; };
+  const colOf = (ya: number, yb: number) => {
+    const r: number[] = [], g: number[] = [], b: number[] = [];
+    for (let y = Math.max(0, ya); y < Math.min(H, yb); y++) for (let x = 0; x < W; x++) {
+      const p = y * W + x; if (!m[p]) continue;
+      r.push(px[p * 4]); g.push(px[p * 4 + 1]); b.push(px[p * 4 + 2]);
+    }
+    return r.length > 20 ? [med(r), med(g), med(b)] : null;
+  };
+  const pants = colOf(y1 - Math.max(2, Math.round(gh * 0.02)), y1 + 1);
+  const garm = colOf(Math.round(y0 + gh * 0.3), Math.round(y0 + gh * 0.6));
+  if (!pants || !garm) return 0;
+  const d = (p: number, c: number[]) => Math.hypot(px[p * 4] - c[0], px[p * 4 + 1] - c[1], px[p * 4 + 2] - c[2]);
+  if (Math.hypot(pants[0] - garm[0], pants[1] - garm[1], pants[2] - garm[2]) < 45) return 0;   // 옷과 바지 색이 비슷하면 하지 않음
+  const yz = Math.round(y0 + gh * 0.75);
+  const kill = new Uint8Array(W * H);
+  for (let y = yz; y < H; y++) for (let x = 0; x < W; x++) {
+    const p = y * W + x;
+    if (m[p] && d(p, pants) < 0.6 * d(p, garm) && d(p, pants) < 40) kill[p] = 1;
+  }
+  // 맨 아래와 이어진 덩어리만 (옷 위 어두운 그림자 점은 남김)
+  const lab = new Uint8Array(W * H), st: number[] = [];
+  for (let x = 0; x < W; x++) for (let y = H - 1; y >= Math.max(yz, y1 - 3); y--) { const p = y * W + x; if (kill[p] && !lab[p]) { lab[p] = 1; st.push(p); } }
+  while (st.length) {
+    const q = st.pop()!, x = q % W, y = (q / W) | 0;
+    for (const r of [x > 0 ? q - 1 : -1, x < W - 1 ? q + 1 : -1, y > yz ? q - W : -1, y < H - 1 ? q + W : -1]) if (r >= 0 && kill[r] && !lab[r]) { lab[r] = 1; st.push(r); }
+  }
+  const grown = morph(lab, W, H, 1, true);
+  let n = 0;
+  for (let p = 0; p < W * H; p++) if (grown[p] && m[p] && (lab[p] || d(p, pants) < 0.8 * d(p, garm))) { m[p] = 0; n++; }
+  return n;
+}
+
 export async function cutGarment(src: string, want: CutWant): Promise<GarmentCut> {
   const img = await loadImage(src);
   // 캡처 화면은 세로로 길어 옷 부분이 작음 → 넉넉한 해상도로 분석
@@ -298,9 +374,15 @@ export async function cutGarment(src: string, want: CutWant): Promise<GarmentCut
   const id = work.ctx.getImageData(0, 0, W, H);
   const px = id.data;
 
-  // 사람 사진인지(얼굴 피부가 보이는지) 확인
+  // 배경: 테두리에서 가장 흔한 색 (share = 그 색이 테두리에서 차지하는 비율 → 단색 배경인지)
+  const BG = background(px, W, H);
+  const skinCol = (p: number) => { const r = px[p * 4], g = px[p * 4 + 1], b = px[p * 4 + 2]; return r - b > 14 && r >= g && g >= b - 6 && r > 60; };
+
+  // 사람 사진인지(얼굴·피부가 보이는지) 확인 + 옷 분리 AI 결과
   let mode: GarmentCut['mode'] = 'product';
   let mask: Uint8Array = new Uint8Array(W * H);
+  let aiCloth: Uint8Array | null = null;   // AI가 본 옷 (안에 받쳐 입은 흰 티 포함)
+  let aiSkin: Uint8Array | null = null;    // AI가 본 얼굴·피부·머리
   try {
     const seg = await getSegmenter();
     const res = seg.segment(work.c);
@@ -308,14 +390,37 @@ export async function cutGarment(src: string, want: CutWant): Promise<GarmentCut
     const conf = res.confidenceMasks?.[4];
     if (cat && conf) {
       const mw = res.categoryMask!.width, mh = res.categoryMask!.height;
-      let face = 0, cl = 0;
-      for (let i = 0; i < cat.length; i++) { if (cat[i] === 3) face++; if (cat[i] === 4) cl++; }
-      if (face / cat.length > 0.003 && cl / cat.length > 0.05) {
+      let face = 0, skin = 0, cl = 0;
+      for (let i = 0; i < cat.length; i++) { if (cat[i] === 3) face++; if (cat[i] === 2) skin++; if (cat[i] === 4) cl++; }
+      const n = cat.length;
+      const cd = conf.getAsFloat32Array();
+      aiCloth = new Uint8Array(W * H); aiSkin = new Uint8Array(W * H);
+      // 256칸 확률을 부드럽게(쌍선형) 키워서 계단 없는 윤곽
+      for (let y = 0; y < H; y++) {
+        const fy = Math.min(mh - 1.001, Math.max(0, (y + 0.5) / H * mh - 0.5));
+        const y0 = Math.floor(fy), ty = fy - y0;
+        for (let x = 0; x < W; x++) {
+          const fx = Math.min(mw - 1.001, Math.max(0, (x + 0.5) / W * mw - 0.5));
+          const x0 = Math.floor(fx), tx = fx - x0, i = y0 * mw + x0;
+          const v = (cd[i] * (1 - tx) + cd[i + 1] * tx) * (1 - ty) + (cd[i + mw] * (1 - tx) + cd[i + mw + 1] * tx) * ty;
+          const p = y * W + x;
+          const c = cat[Math.min(mh - 1, Math.round(fy)) * mw + Math.min(mw - 1, Math.round(fx))];
+          // 열린 셔츠 안의 흰 티처럼 '피부'로 잘못 분류된 옷: 피부 분류인데 색이 살색이 아니면 옷
+          const isCloth = v > 0.5 || ((c === 2 || c === 3) && !skinCol(p));
+          aiCloth[p] = isCloth ? 1 : 0;
+          aiSkin[p] = !isCloth && (c === 1 || c === 2 || c === 3) ? 1 : 0;
+        }
+      }
+      // 사람이 입은 사진 방식: 얼굴이 보이거나, 얼굴이 잘린 모델 사진(손·목 피부 보임)인데 배경이 단색이 아닐 때
+      const worn = cl / n > 0.05 && (face / n > 0.003 || (skin / n > 0.01 && BG.share < 0.45));
+      if (worn) {
         mode = 'person';
-        const cd = conf.getAsFloat32Array();
-        for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        mask = refineEdges(px, aiCloth.slice(), W, H, Math.max(2, Math.round(Math.max(W, H) / mw * 0.6)));
+        // 옷 안쪽 경계의 살색(목·손목)은 지움
+        for (let p = 0; p < W * H; p++) if (mask[p] && skinCol(p) && px[p * 4] - px[p * 4 + 2] > 22) {
+          const y = (p / W) | 0, x = p % W;
           const i = Math.min(mh - 1, Math.floor((y / H) * mh)) * mw + Math.min(mw - 1, Math.floor((x / W) * mw));
-          mask[y * W + x] = cd[i] > 0.5 ? 1 : 0;
+          if (cd[i] < 0.75) mask[p] = 0;
         }
       }
     }
@@ -323,20 +428,26 @@ export async function cutGarment(src: string, want: CutWant): Promise<GarmentCut
   } catch { /* 상품 사진 방식으로 */ }
 
   if (mode === 'product') {
-    const { out: bg, col: bgCol } = background(px, W, H);
-    for (let p = 0; p < W * H; p++) mask[p] = bg[p] ? 0 : 1;
-    mask = removeEnclosedBg(px, mask, W, H, bgCol);
+    for (let p = 0; p < W * H; p++) mask[p] = BG.out[p] ? 0 : 1;
+    mask = removeEnclosedBg(px, mask, W, H, BG.col, aiCloth);
     mask = largest(opening(mask, W, H, 1), W, H);
-    // 마네킹·손·목(살색) 지우기
+    // 마네킹·손·목(살색) 지우기 (AI가 피부로 본 곳은 색이 옅어도 지움)
     for (let p = 0; p < W * H; p++) {
       const r = px[p * 4], g = px[p * 4 + 1], b = px[p * 4 + 2];
       if (r - b > 22 && r > 80 && r >= g - 3 && g >= b - 8) mask[p] = 0;
+      else if (aiSkin && aiSkin[p] && skinCol(p)) mask[p] = 0;
     }
     mask = opening(mask, W, H, 2);
   }
   mask = largest(mask, W, H);
   let msg = mode === 'person' ? '입은 사진에서 옷을 찾았어요' : '상품 사진에서 옷을 찾았어요';
 
+  // 상의만: 셔츠 자락 사이·밑단 아래로 보이는 바지(사진 아래로 이어진 다른 색 덩어리)를 색으로 먼저 지움
+  let pantsGone = false;
+  if (want === 'top') {
+    const n0 = removePantsByColor(px, mask, W, H);
+    if (n0 > W * H * 0.002) { mask = largest(mask, W, H); pantsGone = true; }
+  }
   // 상의만: 아래 보이는 바지 잘라내기 / 하의만: 위 상의 잘라내기
   if (want !== 'full') {
     const hem = findHem(px, mask, W, H);
@@ -353,6 +464,7 @@ export async function cutGarment(src: string, want: CutWant): Promise<GarmentCut
       msg += want === 'top' ? ' · 아래 보이던 바지는 지웠어요' : ' · 위에 보이던 상의는 지웠어요';
     }
   }
+  if (pantsGone && !msg.includes('바지')) msg += ' · 아래 보이던 바지는 지웠어요';
   const nThin = removeThinBright(px, mask, W, H);
   if (nThin > W * H * 0.0005) msg += ' · 목걸이 같은 장식은 지웠어요';
 
