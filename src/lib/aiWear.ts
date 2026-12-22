@@ -383,5 +383,9 @@ export async function hfTryOnView(person: string, garment: ClothItem, hfToken: s
   const { tryOnHF } = await import('./tryonHF');
   const toBlob = async (d: string) => (await fetch(d)).blob();
   const model = await sourceCrop(garment).catch(() => undefined);
-  return tryOnHF(await toBlob(person), { cut: await onWhite(garment.image), model }, 'tops', { token: hfToken, onStatus, masked: true });
+  const out = await tryOnHF(await toBlob(person), { cut: await onWhite(garment.image), model }, 'tops', { token: hfToken, onStatus, masked: true });
+  // AI 천은 매끈해지기 쉬움 → 상품 사진의 원단 결을 같은 크기로 입힘
+  onStatus?.('원단 질감 입히는 중');
+  const { transferFabric } = await import('./fabricTransfer');
+  return transferFabric(out, garment.image);
 }
