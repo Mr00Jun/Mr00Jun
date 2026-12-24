@@ -84,6 +84,10 @@ export default function App() {
   /** 정밀 피팅 결과 (내 체형 맞춤 옷본 + 천 시뮬레이션 + 실사 다듬기) · 크게 보기 [결과 id, 사진 번호] */
   const [fits, setFits] = useState<FitResult[]>([]);
   const [fitView, setFitView] = useState<[string, number] | null>(null);
+  /** 무대에 실사 사진 보이기 (입은 옷의 정밀 피팅·AI 실사 사진이 있으면 3D 미리보기 대신) */
+  const [stagePhoto, setStagePhoto] = useState(true);
+  const [stageIdx, setStageIdx] = useState(0);
+  const swipeX = useRef<number | null>(null);
   const fitSwipe = useRef<number | null>(null);
   /** 줄자·자·각도기로 구간별로 잰 몸 치수 (정밀 피팅 파일에 같이 들어옴) */
   const [bodyMeasure, setBodyMeasure] = useState<BodyMeasure | null>(null);
@@ -736,7 +740,12 @@ export default function App() {
                 <span className="muted small">{fitSummary(fs)}</span>
                 {fs.note && <span className="muted small">{fs.note}</span>}
               </div>
-              <button className="chip" onClick={() => { if (window.confirm(`'${f.name}' 피팅 사진을 지울까요?`)) setFits(fits.filter((x) => x.id !== f.id)); }}>지우기</button>
+              <div className="fit-row-btns">
+                {(() => { const it = closet.find((c) => c.id === f.itemId); const on = !!it && wearing.includes(it.id); return it && (
+                  <button className={`chip ${on ? 'on' : ''}`} onClick={() => (on ? setWearing(wearing.filter((x) => x !== it.id)) : wearItem(it))}>{on ? '입는 중 ✓' : '👕 입혀 보기'}</button>
+                ); })()}
+                <button className="chip" onClick={() => { if (window.confirm(`'${f.name}' 피팅 사진을 지울까요?`)) setFits(fits.filter((x) => x.id !== f.id)); }}>지우기</button>
+              </div>
             </div>
             {sizeChips(f)}
             <div className="ai-thumbs">
@@ -787,6 +796,33 @@ export default function App() {
     if (autoTried.current.has(k)) return;
     autoTried.current.add(k);
     void runAiWear(true);
+  };
+  /** 옷 입히기 (같은 자리 옷은 바꿔 입기, 원피스는 상의·하의 자리를 모두 차지) */
+  const wearItem = (it: ClothItem) => {
+    const k = wearKind(it.category);
+    if (!k) { alert('신발·액세서리는 아직 입힐 수 없어요.'); return; }
+    const keep = wearing.filter((id) => {
+      const o = closet.find((c) => c.id === id);
+      const ok = o && wearKind(o.category);
+      if (!ok) return false;
+      if (k === 'dress' || ok === 'dress') return false;
+      return ok !== k;
+    });
+    setWearing([...keep, it.id]);
+    setStageIdx(0); setStagePhoto(true);
+    setTab('avatar');
+    setView('front'); setTimeout(() => viewRef.current?.('front'), 50);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+  // 무대용 실사 사진: 정밀 피팅(사이즈별) > AI 실사
+  const stagePhotos: { name: string; ai: string }[] = wornFit ? fitSet(wornFit).photos : aiPhotos;
+  const stageOn = stagePhoto && stagePhotos.length > 0 && wornTops.length > 0;
+  const stageCur = stagePhotos.length ? stagePhotos[((stageIdx % stagePhotos.length) + stagePhotos.length) % stagePhotos.length] : null;
+  /** 정면·옆·뒤 버튼 → 그 방향 사진 */
+  const stageFor = (k: AvatarView) => {
+    const want = k === 'back' ? /뒤/ : k === 'side' ? /오른쪽|옆/ : /앞|정면/;
+    const i = stagePhotos.findIndex((ph) => want.test(ph.name));
+    if (i >= 0) setStageIdx(i);
   };
   const wearPanel = realAvatar && showSplat && wornTops.length > 0 && (
     <section className="wear-panel card-like">
@@ -862,9 +898,25 @@ export default function App() {
               <Avatar3D profile={profile} photos={photos} style={style} viewRef={viewRef} splatHead={showSplat && !realAvatar ? splatHead : null}
                 bodySplat={showSplat && !realAvatar ? bodySplat : null} bodyScan={bodyScan} realAvatar={showSplat ? realAvatar : null} realOverride={aiPly}
                 wearing={wearing.map((id) => closet.find((c) => c.id === id)).filter((c): c is ClothItem => !!c)} />
+              {stageOn && stageCur && (
+                <div className="stage-photo"
+                  onPointerDown={(e) => { swipeX.current = e.clientX; }}
+                  onPointerUp={(e) => {
+                    const x0 = swipeX.current; swipeX.current = null;
+                    if (x0 === null) return;
+                    const dx = e.clientX - x0;
+                    // 옆으로 밀면 몸을 돌리듯 다음 방향 사진, 그냥 누르면 크게 보기
+                    if (Math.abs(dx) > 30) setStageIdx((i) => i + (dx < 0 ? 1 : -1));
+                    else if (wornFit) setFitView([wornFit.id, stagePhotos.indexOf(stageCur)]);
+                    else setAiPhoto(stagePhotos.indexOf(stageCur));
+                  }}>
+                  <img src={stageCur.ai} alt={stageCur.name} draggable={false} />
+                  <span className="stage-photo-tag">📷 실사 · {stageCur.name}{wornFit?.pick && wornFit.pick !== 'custom' ? ` · ${wornFit.pick}` : ''} · 옆으로 밀면 돌아가요</span>
+                </div>
+              )}
               <div className="view-btns">
-                {([['front', '정면'], ['side', '옆'], ['back', '뒤'], ['face', '얼굴']] as const).map(([k, l]) => (
-                  <button key={k} className={view === k ? 'on' : ''} onClick={() => { setView(k); viewRef.current?.(k); }}>{l}</button>
+                {([['front', '정면'], ['side', '옆'], ['back', '뒤'], ['face', '얼굴']] as const).filter(([k]) => !(stageOn && k === 'face')).map(([k, l]) => (
+                  <button key={k} className={view === k ? 'on' : ''} onClick={() => { setView(k); viewRef.current?.(k); if (stageOn) stageFor(k); }}>{l}</button>
                 ))}
               </div>
               <div className="stage-top">
@@ -886,7 +938,12 @@ export default function App() {
                   </button>
                 ))}
                 {training && !training.done && !training.error && <span className="chip-status">내 얼굴 3D 만드는 중 · 점점 선명해져요</span>}
-                {realAvatar && showSplat && wornTops.length > 0 && !aiPly && (
+                {wornTops.length > 0 && stagePhotos.length > 0 && (
+                  <button className={`chip-status toggle ${stageOn ? 'on' : ''}`} onClick={() => setStagePhoto(!stagePhoto)}>
+                    {stageOn ? '📷 실사 사진' : '🧊 3D 미리보기'}
+                  </button>
+                )}
+                {realAvatar && showSplat && wornTops.length > 0 && !aiPly && !stageOn && (
                   <span className="chip-status">⚡ 빠른 미리보기 (실사 아님){aiBusy ? ' · 실사 AI 만드는 중' : ''}</span>
                 )}
                 {(splatHead || bodySplat || realAvatar) && (
@@ -976,21 +1033,7 @@ export default function App() {
             bodyScan={bodyScan}
             onDressedDataset={(zip, label) => runInApp(`${label} 입은 실사 3D`, async () => zip, 4000, (ply) => applyBodyPly(ply, `${label} 입은 실사 3D`))}
             onShowLooks={() => setTab('looks')}
-            onWear={(it) => {
-              const k = wearKind(it.category);
-              if (!k) { alert('신발·액세서리는 아직 입힐 수 없어요.'); return; }
-              // 같은 자리 옷은 바꿔 입기 (원피스는 상의·하의 자리를 모두 차지)
-              const keep = wearing.filter((id) => {
-                const o = closet.find((c) => c.id === id);
-                const ok = o && wearKind(o.category);
-                if (!ok) return false;
-                if (k === 'dress' || ok === 'dress') return false;
-                return ok !== k;
-              });
-              setWearing([...keep, it.id]);
-              setTab('avatar');
-              setView('front'); setTimeout(() => viewRef.current?.('front'), 50);
-            }}
+            onWear={wearItem}
             onOpenSettings={() => { setTab('me'); setTimeout(() => document.getElementById('tryon-settings')?.scrollIntoView({ behavior: 'smooth' }), 100); }} />
         )}
 

@@ -361,3 +361,10 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
 .measure-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 12px; }
 .measure-grid div { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; border-bottom: 1px dashed var(--line, #8883); padding: 3px 0; }
 .measure-grid span { color: var(--muted, #aaa); min-width: 0; }
+
+/* 무대 실사 사진 (입은 옷의 정밀 피팅·AI 실사 사진) */
+.stage-photo { position: absolute; inset: 0; z-index: 1; display: flex; align-items: center; justify-content: center; background: #fff; touch-action: pan-y; cursor: grab; user-select: none; }
+.stage-photo img { max-width: 100%; max-height: 100%; object-fit: contain; pointer-events: none; }
+.stage-photo-tag { position: absolute; left: 10px; bottom: 74px; padding: 4px 10px; border-radius: 99px; background: #000000aa; color: #fff; font-size: 11px; pointer-events: none; }
+.stage .view-btns, .stage .stage-top { z-index: 2; }
+.fit-row-btns { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
